@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata below."
+title: "open-surgical-sim: a surgical simulator on Isaac Sim, Newton and Warp"
+type: software
+authors:
+  - family-names: "Siravuru"
+    given-names: "Avinash"
+repository-code: "https://github.com/sir-avinash/open-surgical-sim"
+version: "0.1.0"
+date-released: "2026-12-15"
+license: Apache-2.0
+keywords:
+  - surgical robotics
+  - simulation
+  - Isaac Sim
+  - Newton
+  - NVIDIA Warp
