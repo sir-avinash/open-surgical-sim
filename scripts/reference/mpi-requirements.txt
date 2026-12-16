@@ -1,0 +1,2 @@
+# Isolated overlay for Isaac Python; requires the host Open MPI runtime.
+mpi4py==4.1.1
