@@ -24,4 +24,4 @@ vantage = "vantage.__main__:main"
 # This file lives inside the package directory, so the directory itself is the package root.
 [tool.setuptools]
 package-dir = {"vantage" = "."}
-packages = ["vantage", "vantage.tasks", "vantage.oracles", "vantage.validation", "vantage.rendering"]
+packages = ["vantage", "vantage.tasks", "vantage.oracles", "vantage.validation", "vantage.rendering", "vantage.visuomotor", "vantage.scripts"]
