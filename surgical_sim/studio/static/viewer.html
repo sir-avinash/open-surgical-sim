@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Surgical teleop studio</title>
+<link rel="stylesheet" href="/studio/static/viewer.css">
+<script type="importmap">{"imports":{"three":"/studio/static/vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="gl" tabindex="0"></canvas>
+<div id="inset-frame"><span id="inset-label">Endoscope</span></div>
+
+<div id="hud-tools" class="panel"></div>
+<div id="hud-contacts" class="panel"></div>
+<div id="hud-assets" class="panel"></div>
+<div id="hud-status" class="panel"></div>
+
+<div id="help" class="panel">
+  <b>Teleop</b>
+  <div class="keys">
+    <span><kbd>Drag</kbd> move tool on its plane</span>
+    <span><kbd>Alt</kbd>+<kbd>wheel</kbd> or <kbd>R</kbd>/<kbd>F</kbd> height</span>
+    <span><kbd>W A S D</kbd> move (camera relative)</span>
+    <span><kbd>Z</kbd>/<kbd>X</kbd> yaw</span>
+    <span><kbd>Space</kbd> hold to grip &middot; <kbd>G</kbd> latch</span>
+    <span><kbd>Tab</kbd> / <kbd>1</kbd> <kbd>2</kbd> select arm</span>
+    <span><kbd>Shift</kbd> fast &middot; <kbd>Ctrl</kbd> fine</span>
+    <span><kbd>&larr; &rarr; &uarr; &darr;</kbd> scope pan/tilt, <kbd>[</kbd><kbd>]</kbd> insert, <kbd>,</kbd><kbd>.</kbd> roll</span>
+    <span>Right-drag orbit &middot; middle-drag pan &middot; wheel zoom</span>
+    <span><kbd>T</kbd> strain colours &middot; <kbd>B</kbd> force arrows &middot; <kbd>V</kbd> swap scope view</span>
+    <span><kbd>P</kbd> pause &middot; <kbd>Backspace</kbd> reset tissue &middot; <kbd>Home</kbd> reset arms</span>
+    <span><kbd>H</kbd> hide this help &middot; <kbd>N</kbd> haptics</span>
+  </div>
+</div>
+<div id="banner"></div>
+<script type="module" src="/studio/static/viewer.js"></script>
+</body>
+</html>
