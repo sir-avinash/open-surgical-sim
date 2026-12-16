@@ -11,7 +11,9 @@
    jaws' strict contact, and add a branch in `vantage.validation.rigid_strict.build` so Rule C and the causality meter apply.
 4. **Register.** Add the name to `vantage.tasks.registry` (`TASK_NAMES`, `TITLES`, `CAUSALITY`, `MAX_STEPS`, `make_task`). State honestly in
    `CAUSALITY` what holds the object; do not call a weld-assisted or scripted mechanism a friction grip.
-5. **Tests.** Put pure geometry and predicate logic in fast tests next to `vantage/tests/test_needle_rings.py`; add one oracle episode to
+5. **Dataset.** For the dataset pipeline add the task to `vantage/dataset/config.py` (`TASKS`, `N_TOOLS`, `ACTION_DIM`, `ORACLE`,
+   `CAUSALITY`) and a branch in `vantage/dataset/tasks.py` (physics rollout) and `vantage/dataset/render.py` (view).
+6. **Tests.** Put pure geometry and predicate logic in fast tests next to `vantage/tests/test_needle_rings.py`; add one oracle episode to
    `test_episode_smoke.py` (slow, opt-in).
 
 ## Add a validation check
@@ -19,6 +21,12 @@
 Checks that need only stored data belong in `vantage/validation` and should take arrays, not an environment, so that they can be tested
 on constructed inputs as `test_meters.py` does. Checks that need a live environment hook `robot.step` (see `ContactMeter.hook` and
 `causality_meter.Meter`) and must read engine state, never the oracle's.
+
+## Add a camera or randomization factor to the dataset
+
+Ranges live in `vantage/dataset/config.py` and are drawn from a separate seeded stream in `vantage/dataset/randomize.py` (`draw`), never from
+the environment's own generator, so existing seeds keep their meaning. Add the range, draw it in `draw`, apply it in the physics or render
+stage, store the realised value in `ep_rand_json`, and extend `test_dataset_randomize.py` with a range and determinism check.
 
 ## Rules the test suite enforces
 

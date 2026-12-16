@@ -73,12 +73,50 @@ like the oracle. On a dozen fresh centre-ring seeds it succeeded 11 times (the o
        alt="Left: the left camera image of a needle-rings episode. Right: the same image with the controller's detections drawn on it (ball, ring and axis, needle arc with its sharp end marked, tool frames and the current stage name). Ring 8, seed 0, 25 seconds at 5 frames per second instead of the native 10, not sped up.">
 </p>
 
+## Dataset
+
+`vantage.dataset` turns the oracle episodes of the seven tasks into multi-view image data with exact labels: one physics rollout per episode,
+ten fixed cameras rendered from that same trajectory (two of them from a held-out viewpoint region), and per-episode randomization of friction,
+mass, stiffness, tool start, lights, colours, textures and camera pose. A torch loader serves windows of context and future frames, multi-view
+groups, load-time label noise and crop-aware augmentation. Nothing is trained here: `vantage/training` and `vantage/models` are placeholders.
+
+<p align="center">
+  <img src="vantage/docs/media/dataset_grid_ep0_t10.png" width="900"
+       alt="A grid with one row per task (peg, bipeg, needlepick, regrasp, pickplace, rings, grape) and ten columns, one per camera view, at one time step of episode 0. Tables, lights and object colours differ between rows; the last two columns are outlined as held-out viewpoints. The bipeg row is labelled FAILED, the others ok.">
+</p>
+
+<p align="center">
+  <img src="vantage/docs/media/dataset_grid_ep0.gif" width="900"
+       alt="The same grid in motion, seconds 2 to 12 of the 67-second grid video at 6 frames per second instead of the native 10, not sped up: in every row the tools move the same objects as seen from ten viewpoints.">
+</p>
+
+```bash
+python -m vantage synthetic --out syn                   # a small dataset with the real layout, no simulator or GPU
+python -m vantage generate --ep 0 --out raw --seed-base 2000 --fixes default --scene-rules      # one wave of all seven tasks (Isaac Sim, GPU)
+python -m vantage assemble --out ds --task peg=raw/episodes/peg --task bipeg=raw/episodes/bipeg # ... and so on: one --task NAME=DIR for each task
+python -m vantage validate --dataset-dir ds --skip-bench
+```
+
+```python
+import numpy as np
+from vantage.dataset.loader import VantageDataset
+
+ds = VantageDataset('syn', tasks=['SynthTwo'], split='train', W=10, context=4, views=2)
+item = ds.get(ds.draw_key(np.random.default_rng(0)))
+print(item['future'].shape)        # torch.Size([2, 10, 3, 256, 256]): two cameras, ten future frames
+```
+
+Status, stated plainly: on fresh seeds three of the seven oracles (bipeg, needlepick, rings) stay below a 90% success gate under randomization,
+all six rigid tasks are weld-assisted and the grape is a proxy, the grape soft body can diverge at some stiffness and damping draws, and a few
+registered checks (camera reprojection per camera, object contrast, one multi-view group check) are not met everywhere. The numbers are in
+[vantage/docs/dataset.md](vantage/docs/dataset.md); this repository ships the code and tests, not data.
+
 ## Where things are
 
 | package | role |
 | --- | --- |
 | `surgical_sim` | the simulator: Newton/Warp backends, PSM and ECM robots, SurRoL task ports, rendering adapters, learning, the studio |
-| `vantage` | the seven tasks, oracles, strict validation and the vision-only controller; depends on `surgical_sim`, never the other way round |
+| `vantage` | the seven tasks, oracles, strict validation, the vision-only controller and the dataset pipeline; depends on `surgical_sim`, never the other way round |
 
 `vantage` is a separate top-level package with its own `vantage/pyproject.toml` (`vantage-wam`) so it can move to its own repository. The root
 `pyproject.toml` installs the simulator alone.
@@ -91,6 +129,7 @@ like the oracle. On a dozen fresh centre-ring seeds it succeeded 11 times (the o
 | [vantage/docs/tasks.md](vantage/docs/tasks.md) | the seven tasks, status table, how to run and record each |
 | [vantage/docs/oracles-and-validation.md](vantage/docs/oracles-and-validation.md) | strict grip, Rule C, the causality meter, what each check shows |
 | [vantage/docs/visuomotor.md](vantage/docs/visuomotor.md) | input contract and how to run the vision-only controller |
+| [vantage/docs/dataset.md](vantage/docs/dataset.md) | file layout, columns, randomization, generating, reading and validating the dataset |
 | [vantage/docs/extending.md](vantage/docs/extending.md) | adding a task, a check or a randomization factor |
 | [docs/getting-started.md](docs/getting-started.md) | simulator install extras, environment variables, first run, tests |
 | [docs/tasks.md](docs/tasks.md) | every simulator task id, how to create, run, render and record it |
@@ -149,6 +188,7 @@ API) or package metadata on 2026-12-14; the last column says what is and is not 
 | [NVIDIA Isaac Sim](https://github.com/isaac-sim/IsaacSim) | The GitHub source is Apache-2.0, but the `isaacsim` pip distribution we run is **proprietary** NVIDIA software (PyPI: "NVIDIA Proprietary Software"), and building or running it needs further components under [NVIDIA's additional software and materials licence](https://www.nvidia.com/en-us/agreements/enterprise-software/isaac-sim-additional-software-and-materials-license/) | Rendering, USD stage handling and the viewer/cameras (6.0.1). | **No, not redistributed and not permissively licensed.** You install it yourself and accept NVIDIA's EULA. |
 | [OpenAI GPT-2](https://github.com/openai/gpt-2) | Modified MIT (GitHub reports "Other") | Architecture behind the sequence (decision-transformer) backbone. | Not the OpenAI code or weights. |
 | [Hugging Face Transformers](https://github.com/huggingface/transformers) | Apache-2.0 | `surgical_sim/learning/sequence/gpt2.py` derives from its GPT-2 implementation (via SurRoL); the library (pinned 4.40.2) is a dependency of the `learning-sequence` extra. | Adapted file with the Apache-2.0 notice (`licenses/gpt2-Apache-2.0.txt`). |
+| [LeWAM](https://le-wam.github.io/) ([`MinghaoFu/lewam`](https://github.com/MinghaoFu/lewam)) | MIT | Latent world-action-model baseline: the dataset's `to_trajectory_dataset` adapter reads a LeWAM checkout through `LEWAM_ROOT`. No LeWAM code is included in this tree. | No. |
 | [i4h-physics-simulation](https://github.com/isaac-for-healthcare/i4h-physics-simulation), NVIDIA Isaac for Healthcare (`isaac-for-healthcare/i4h-physics-simulation`) | Apache-2.0 | The idea of breaking a bond when an edge stretches past a multiple of its rest length (`stretch_breaking.py`), used by the GrapePeel skin-strip welds in `vantage/tasks/grape_peel.py`. | No; the criterion is re-implemented, no code is copied. |
 | Vertex Block Descent, A. H. Chen, Z. Liu, Y. Yang and C. Yuksel, ACM Transactions on Graphics 43(4), Art. 116, SIGGRAPH 2024, [doi:10.1145/3658179](https://doi.org/10.1145/3658179) | Paper (not code) | The soft-body method behind Newton's VBD solver, which steps the GrapePeel grape and skin strip. | n/a |
 | [Gradio](https://github.com/gradio-app/gradio) | Apache-2.0 | Web server for the browser teleoperation studio (`studio` extra). | No; installed as a dependency. |

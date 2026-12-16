@@ -1,0 +1,186 @@
+# Viewpoint-variation dataset
+
+The dataset pipeline turns the oracle episodes of the seven tasks into multi-view image data with exact labels: one physics rollout per
+episode, then K = 10 fixed cameras rendered from that same stored trajectory, with physical, visual and camera randomization drawn per
+episode. Frames are 256x256 RGB at 10 Hz (the oracles decide at 5 Hz, so each command covers two frames); every episode has
+`T = 2 * actions + 1` frames.
+
+![Seven tasks by ten viewpoints at one time step](media/dataset_grid_ep0_t10.png)
+
+*One episode of each task seen from its ten cameras at one time step (10% of the timeline of the grid video, 6.7 s). The last two columns (outlined) are
+drawn from the held-out viewpoint region. Labels at the left give the strict success flag of that episode: here the BiPeg episode failed.*
+
+![Multi-view grid video](media/dataset_grid_ep0.gif)
+
+*The same grid in motion: seconds 2 to 12 of the 67-second grid video, 6 frames per second instead of the native 10, not sped up.*
+
+## Files
+
+| file | contents |
+| --- | --- |
+| `{task}.h5` | one file per task: flat time axis `N`, episodes delimited by `ep_offset` / `ep_len`, images and labels |
+| `{task}_eval.h5` | test-split episodes only: depth per camera (float16 metres, 0 where infinite), manipulated-object positions |
+| `index.parquet` | one row per (task, episode, camera, start frame) with split, held-out flag and the number of future frames |
+| `splits.json` | per task the episode table (source file, seed, split, length, held-out cameras) and the held-out camera descriptors |
+| `decomp/{task}/pixels_cam{k}.npy` | uint8 channels-first copy of every camera column, memory-mapped by the loader; `meta.json` lists the shapes |
+
+## Conventions
+
+* Time 10 Hz; `timestamp` starts at 0 in every episode and has 0.1 s spacing; `progress = t / (ep_len - 1)`.
+* Lengths are millimetres at real instrument scale (simulator length / 5 x 1000). The world frame is the simulator's (z up).
+* Rotations are quaternions `x y z w`; rotation deltas are rotation vectors in degrees.
+* Camera frame: OpenCV (x right, y down, z forward). `cam_world_from_cam` is the 4x4 camera-to-world matrix with translation in real mm.
+  Intrinsics `[[f, 0, 128], [0, f, 128], [0, 0, 1]]` in pixels with `f = 128 / tan(vfov / 2)`.
+* A tool is one PSM arm; its pose is its `tool_tip_link` frame. Tasks have one tool (peg, needlepick, pickplace) or two (bipeg, regrasp,
+  rings, grape); loaders pad to the largest tool count and return a `tool_mask`.
+
+## `{task}.h5` columns (N frames, E episodes, K cameras, n tools, J = 6 arm joints)
+
+| dataset | shape, dtype | meaning |
+| --- | --- | --- |
+| `pixels_cam{k}` | (N, 256, 256, 3) uint8, gzip level 1, one frame per chunk | RGB of camera k; row i is the same physical instant in every camera |
+| `ep_offset`, `ep_len` | (E,) | episode boundaries on the flat axis |
+| `timestamp`, `progress` | (N,) float32 | seconds from the episode start, fraction of the episode |
+| `success` | (N,) bool | the task's own predicate at the latest action boundary |
+| `tool_pose_world` | (N, n, 7) float64 | tip pose in the world frame (mm, quaternion) |
+| `tool_pose_cam{k}` | (N, n, 7) float64 | the same pose in camera k's frame |
+| `gripper_state`, `gripper_target` | (N, n) float32 | measured jaw opening and commanded target, degrees |
+| `action_world`, `action_cam{k}`, `action` | (N, 7n) float64 | per tool `[dx dy dz (mm), rx ry rz (rotation vector, degrees), gripper target]`: the true pose change from frame t to t+1 in the world / camera-k frame; `action` is a hard link to `action_cam0`; zero on the last frame |
+| `action_valid` | (N,) bool | false on the last frame of each episode |
+| `action_exec` | (N, 5n) float32 | the oracle's raw command, repeated on its two frames |
+| `tool_joints`, `tool_jac` | (N, n, 6), (N, n, 6, 6) | measured arm joints (rad) and the world-frame Jacobian of `[position mm, rotation degrees]`, used by the load-time noise |
+| `noise_joint_offset`, `noise_joint_jitter`, `noise_cam_offset`, `noise_cam_jitter` | per episode / per frame | stored draws (degrees): offsets uniform in +-0.5, jitter normal with std 0.175 truncated at 0.35 |
+| `cam_intrinsics`, `cam_world_from_cam`, `cam_descriptor`, `cam_heldout` | (E, K, ...) | per-episode fixed cameras; descriptor = `[azimuth deg, elevation deg, distance mm, vfov deg, azimuth relative to the task's reference view, held-out flag]` |
+| `ep_task_id`, `ep_seed`, `ep_scale`, `ep_split` | (E,) | registry index, environment seed, sim/real length scale, 0 train / 1 val / 2 test |
+| `ep_success_strict`, `ep_success_first_t` | (E,) | strict success (below) and the first frame at which the task predicate held (-1 never) |
+| `ep_causality_flag`, `ep_oracle` | (E,) bytes | what holds the objects (never empty) and the oracle class |
+| `ep_rand_json`, `ep_meta_json` | (E,) variable-length utf-8 | the realised randomization draw; timing, strict-meter numbers, failure causes |
+| `action_stats/{mean,std}_{cam,world}` | (7n,) | statistics over the train split's valid actions; std floored at 1e-3 |
+
+The file also carries attributes `task`, `n_tools`, `n_cams`, `n_joints`, `fps` and `schema`. Task registry order (`ep_task_id`):
+peg, bipeg, needlepick, regrasp, pickplace, rings, grape (`vantage.dataset.config.TASKS`).
+
+**Strict success.** For peg, bipeg and pickplace it is Rule C ([oracles-and-validation.md](oracles-and-validation.md)). For the other four
+tasks it is the task predicate. Failed episodes are kept and flagged. The causality flag is stored per episode: six tasks are
+weld-assisted (caps 10 or 20) and `grape` is `HIDDEN_ACTUATOR_BY_RULE`; see `vantage.dataset.config.CAUSALITY`.
+
+## Randomization
+
+Drawn per episode from `default_rng([salt, seed, draw_id, task])`, never from the environment's own generator, so a task seed keeps
+its meaning. All numbers are in `vantage/dataset/config.py`.
+
+| factor | range |
+| --- | --- |
+| sliding-friction scale, all geoms (rigid tasks) | log-uniform 0.7 to 1.4 |
+| mass and inertia scale of the manipulated objects (not the rings needle) | uniform 0.8 to 1.25 |
+| grape stiffness scale / damping scale | log-uniform 0.7 to 1.4 / 0.5 to 2 |
+| tool start | two physically executed pre-roll actions, each axis uniform in +-0.4 action units (up to 8 mm real in total) |
+| key light | azimuth 0-360, elevation 35-80 degrees, power x0.6-1.6, colour temperature 3500-7500 K; ambient dome x0.5-1.5 per wave |
+| table surface and texture | black, gray, teal or navy with seeded jitter; none / checker / noise texture |
+| pale objects | random hue and saturation with luminance kept; tools stay dark steel |
+| cameras | azimuth +-60 degrees around the task's reference view, elevation 30-70, vertical fov 35-60, back-off 1.0-1.3 x the closest distance that keeps the whole episode in frame |
+
+Camera rules: the eye keeps 100 mm from the PSM links and 30 mm from any other shape; the view segment keeps 6 mm from non-arm shapes;
+the tracked-point box covers at least 4% of the image; needle wires must project to at least 1.2 px; recoloured objects must contrast with the
+table (luminance ratio 2 or hue difference 40 degrees); the key light is redrawn until a reference card is exposed. Six held-out viewpoint
+descriptors are chosen by farthest-point selection before any generation; the last two camera slots of every episode are drawn near them
+(`cam_heldout`). Friction note: the rigid tasks' contact solver multiplies the two geoms' friction, so the effective pair friction is the
+square of the scale (0.49 to 1.96); apply `sqrt(scale)` per geom to get 0.7 to 1.4.
+
+## Generate
+
+The tools read and write under `$VANTAGE_DATA_ROOT` (default `./data`): `generate` writes `raw/`, `assemble` reads `raw/episodes/*` and writes `ds/`,
+`synthetic` writes `synthetic/`, `grid` writes `grid/`, and the validators read `ds/` or `raw/`. Every default can be overridden with `--out` / `--dataset-dir` / `--raw`.
+
+Needs Isaac Sim for the render stage (one process renders one "wave": episode `e` of every requested task, ten cameras each, in one stage).
+Export `OMNI_KIT_ACCEPT_EULA=YES` after accepting NVIDIA's licence and preload NCCL as `scripts/run_surrol.sh` does.
+
+```bash
+python -m vantage generate --ep 0 --out raw --seed-base 2000 --fixes default --scene-rules --markers          # one wave, all seven tasks
+python -m vantage generate --ep 0 --tasks peg,needlepick --out raw_det --physics-only --fixes default --seed-base 2000   # CPU: physics and labels only
+python -m vantage assemble --out ds --task peg=raw/episodes/peg --task bipeg=raw/episodes/bipeg \
+    --task needlepick=raw/episodes/needlepick --task regrasp=raw/episodes/regrasp --task pickplace=raw/episodes/pickplace \
+    --task rings=raw/episodes/rings --task grape=raw/episodes/grape                                              # h5 + index + splits + decomp/
+```
+
+Episode `e` uses seed `seed_base + e`; episodes 0-7 are train, 8-9 val, 10-11 test (`config.SPLIT`). `--fixes default` turns on the harness
+options that were needed to keep the oracles inside their working range under randomization (slower lifts for pickplace and needlepick,
+a closed-loop wrist trim and stop-at-first-success for regrasp, a closed-loop tear for grape, a handover stall rule for bipeg, containment of
+diverged grape rollouts); `--fixes none` runs the oracles unchanged. A render stage needs about 4 GB of GPU memory per process and renders
+roughly 10 images per second per process on one GPU; `generate_toy_dataset.gpu_gate` limits the number of concurrent render stages.
+
+### A dataset without a simulator
+
+```bash
+python -m vantage synthetic --out syn --keep-episodes syn_eps     # two tasks, ten episodes, analytic kinematics, no physics or rendering
+```
+
+The synthetic data have the real file layout and are what the loader tests use; pixel content is a gradient with a per-frame signature.
+
+## Read
+
+```python
+import numpy as np
+from vantage.dataset.loader import VantageDataset, make_loader, KeySampler, PhotometricAug, crop_with_intrinsics
+
+ds = VantageDataset('syn', tasks=['SynthTwo'], split='train', W=10, context=4, views=2, noise=False)
+item = ds.get(ds.draw_key(np.random.default_rng(0)))
+print(item['future'].shape, item['action_cam'].shape, item['intrinsics'].shape)     # (2, 10, 3, 256, 256) (2, 10, 14) (2, 3, 3)
+
+loader = make_loader(ds, batch_size=8, num_samples=64, num_workers=2)               # low-memory path: frames read straight into shared memory
+batch = next(iter(loader))
+batch = PhotometricAug().apply_to_batch(batch)                                      # brightness, contrast, saturation, gamma, noise; no flips
+```
+
+* **Sampling unit** `(task, episode, camera, start t)`, drawn task-first (uniform over tasks), then episode, camera and `t`. `require_full`
+  (default True) keeps only starts that have all `W` future frames; with False, starts go up to `ep_len - 2` and the item carries a
+  validity mask (`future_valid`, `action_valid`); frames past the end repeat the last frame and are masked.
+* **Item**: `context` (C frames, with `context_pad` where frame 0 was repeated), `future` (W frames), `intrinsics`, `cam_world_from_cam`,
+  `cam_descriptor`, `tool_pose_cam` / `tool_pose_world` at the context frames, the normalised `action_cam` chunk and `action_world`,
+  `timestamps`, `progress`, `gripper_state`, `tool_mask`. `views=M` stacks M cameras of the same (episode, t) with per-camera labels
+  and one world action chunk.
+* **Splits**: `train`, `val`, `test_ep` (test episodes, training cameras), `test_cam` (train and val episodes, held-out cameras),
+  `test_ep_cam`, and `all` for debugging.
+* **Noise**: `noise=True` applies the stored draws to the state labels only (joints, tool pose through the stored Jacobian, camera
+  orientation about its optical centre); pixels and action targets stay clean, and the clean labels remain available as `*_clean`.
+* **Crops** keep labels consistent: `crop_with_intrinsics` moves the principal point (and the focal length when resizing).
+* `to_trajectory_dataset` adapts one camera to LeWAM's `TrajectoryDataset`; it needs a checkout of
+  [LeWAM](https://github.com/MinghaoFu/lewam) and `LEWAM_ROOT` pointing at it, and raises an explanatory error otherwise.
+
+## Validate
+
+```bash
+python -m vantage validate --dataset-dir ds --episodes-dir raw/episodes --skip-bench --out format.json      # F1-F12: storage, labels, loader
+python -m vantage validate-raw --raw raw --raw-det raw_det --markers-dir raw/markers --out checks.json       # viewpoints, randomization, determinism, success, contrast
+python -m vantage validate-geometry --dataset-dir raw --out geometry.json                                     # camera labels against rendered tool-tip markers
+python -m vantage validate-rules --raw raw --out rules.json                                                   # clearance, contrast and exposure rules
+python -m vantage grid --dataset-dir ds --out-dir grid --ep 0                                                 # the grid video, stills and contact sheets
+```
+
+`validate` covers: F1 round trip of pixels and labels, F2 camera labels and cumulative replay of stored actions, F3 window clamping, F4
+multi-view groups, F5 loader throughput and memory (minutes; `--skip-bench` leaves it out), F6 LeWAM adapter (skipped without `LEWAM_ROOT`),
+F7 decompressed copy, F8 index, F9 load-time noise, F10 sampler, F11 augmentation and crops, F12 split leakage. `--synthetic` enables the
+analytic-kinematics part of F9 for a dataset made by `python -m vantage synthetic`. The marker renders for `validate-geometry` come from
+`generate --markers` (an emissive sphere 3.2 mm ahead of each tool tip, rendered every 5th frame, never in dataset frames).
+
+## What was measured
+
+Measured privately on a 56-episode confirmation run (8 waves of fresh seeds 2000-2011 x 7 tasks x 10 cameras = 141,900 images; this
+repository ships no data):
+
+* Oracle success under randomization (strict flag, 12 seeds per task, measured with `--fixes default`, i.e. the harness options on; with n = 12 every 95% interval is wide, 0.47-1.00 or more): peg 12/12,
+  bipeg 10/12, needlepick 9/12, regrasp 12/12, pickplace 12/12, rings 10/12, grape 12/12. **Three tasks stay below the 90% gate.**
+  Failures: bipeg at the handover confirmation; needlepick lift stalls at friction scales of 0.75-0.79 and one episode beyond the horizon;
+  rings at the lowest friction draws. The grape soft body diverged on two of the 12 development seeds (contained: the episode is truncated and flagged,
+  not fixed).
+* Storage and loader checks F1-F3 and F6-F12 pass; F4 fails on 10 of 1000 groups (two held-out cameras of three pickplace episodes share a
+  clamped field of view); F5 meets its throughput expectation (1662 and 1936 samples/s at four workers) and passes its memory criterion only
+  in the amended form (overhead above the batch payload): for 4 views x 50 frames the streaming loader holds 0.37 GiB above its 1.27 GiB
+  batch payload, where the default loader needs 4.97 GiB per worker.
+* Geometry: tool-tip reprojection median at most 1.0 px in 95.9% of the cameras that had at least five unoccluded marker matches (those are
+  90.2% of all cameras), p95 within 2.5 px in 88.2% of them, worst camera median 1.89 px; triangulation from at least three cameras 0.94 mm median
+  (worst file). The registered per-camera rule is not met everywhere.
+* Known weaknesses: contrast of fixed-colour objects (rings, the target ball and some pick-and-place objects) against randomized tables is not
+  guaranteed; the ambient light is one value per wave; cameras can still sit against an ECM link (only up to 160 vertices per arm link are
+  tested); the regrasp row is the hardest to see (a 1.2-1.6 px wire); optical flow is not produced; physics runs sequentially inside a
+  wave and the weld-assisted and proxy flags above apply to every episode.
