@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-surgical-sim"
+version = "0.1.0"
+description = "A surgical-robotics simulator on Isaac Sim, Newton and Warp, with tasks ported from and compared against SurRoL"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "licenses/*"]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy", "scipy", "newton==1.2.1", "warp-lang==1.13.0", "gymnasium==1.2.2",
+    "mujoco", "trimesh", "Pillow",
+]
+
+[project.optional-dependencies]
+deformable = ["scikit-image==0.25.2", "matplotlib==3.10.8"]
+learning = ["torch==2.11.0", "PyYAML==6.0.3"]
+learning-mpi = ["mpi4py"]
+learning-sequence = ["torch==2.11.0", "transformers==4.40.2", "tokenizers==0.19.1"]
+studio = ["gradio==6.6.0", "brotli", "uvicorn", "scikit-image==0.25.2", "matplotlib==3.10.8", "trimesh"]
+# Dependencies of the (separate) vantage dataset and evaluation tooling.
+vantage = ["h5py", "pyarrow", "pandas", "Pillow", "opencv-python-headless", "mujoco", "psutil", "hdf5plugin"]
+
+[tool.setuptools.package-data]
+"surgical_sim.learning.sequence" = ["LICENSE-GPT2", "provenance.json"]
+"surgical_sim.learning" = ["configs/*.yaml", "LICENSE", "provenance.json"]
+"surgical_sim.studio" = ["static/*", "static/vendor/*"]
+
+[project.scripts]
+surgical-sim = "surgical_sim.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["surgical_sim*"]

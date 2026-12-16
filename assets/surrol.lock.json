@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/med-air/SurRoL.git",
+  "sources": {
+    "main": "a903fa6de40b41e1cad12ddd2d4a6758ec78e817",
+    "dev": "cb797f360bb16ea629b449cb902a1dae60c46e81",
+    "interactive": "aa430af5ca3ee62a69d677d2c8dfd031efe20204",
+    "learning": "10f7c8fbb8f6585cb41e09a2ff9231b126266765"
+  },
+  "runtime": {
+    "isaacsim": "6.0.1",
+    "newton": "1.2.1",
+    "warp-lang": "1.13.0"
+  }
+}

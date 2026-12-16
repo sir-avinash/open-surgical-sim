@@ -1,0 +1,47 @@
+open-surgical-sim
+Copyright 2026 open-surgical-sim contributors
+
+Original project code is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project does not redistribute SurRoL, Bullet, Isaac Sim, Newton, Warp or any
+NVIDIA or SurRoL asset. It contains code that is ported from,
+adapted from or derived from the following third-party works; their licence
+texts are in the licenses/ directory.
+
+SurRoL (med-air/SurRoL), https://github.com/med-air/SurRoL
+  Copyright (c) 2021 Med-AIR@CUHK. MIT License (licenses/surrol-MIT.txt).
+  Task definitions, kinematic conventions and the state-based learning code in
+  surgical_sim/learning/ are ported or adapted from SurRoL at the commits pinned in
+  assets/surrol.lock.json. Per-file provenance is in surgical_sim/learning/provenance.json
+  and surgical_sim/learning/sequence/provenance.json. The upstream sources themselves
+  are not included.
+
+Bullet Physics 3.2.7 (bulletphysics/bullet3, as shipped in PyBullet), https://github.com/bulletphysics/bullet3
+  Copyright (c) 2003-2013 Erwin Coumans. zlib licence (licenses/bullet-zlib.txt).
+  surgical_sim/backends/contact_manifold.py is an altered Python port of Bullet's
+  persistent contact manifold; contact_geometry.py, motor_contact.py and
+  warp_constraints.py use Bullet's cone/contact-basis formulas. The source archive
+  pin is recorded in licenses/bullet-source.json. Bullet source is not included.
+
+OpenAI GPT-2 / Hugging Face Transformers
+  surgical_sim/learning/sequence/gpt2.py derives from the Hugging Face Transformers
+  GPT-2 implementation (Apache-2.0; licenses/gpt2-Apache-2.0.txt), via SurRoL.
+
+three.js
+  The browser studio ships three.module.min.js and OrbitControls.js under
+  surgical_sim/studio/static/vendor/. MIT License, Copyright (c) 2010-2023 three.js
+  authors (licenses/threejs-MIT.txt).
+
+Taichi
+  scripts/check_taichi_svd_arithmetic.py generates a diagnostic Warp kernel from a
+  locally supplied copy of Taichi v1.6.0 taichi/math/svd.h (Apache-2.0); the Taichi
+  header is not included.
+
+Downloaded asset files are not part of this source distribution and retain their
+respective upstream licence terms. Isaac Sim, Newton, Warp and all other runtime
+dependencies retain their own licences. The Isaac Sim pip distribution is under
+NVIDIA's proprietary licence and is neither redistributed nor relicensed here.
+
+The ports are independent implementations; references to upstream behaviour are
+not claims of validated numerical or task parity beyond what the validation
+records in docs/ state.

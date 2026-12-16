@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Logs and hang dumps
+*.log
+*.hang
+*.json.log
+MUJOCO_LOG.TXT
+
+# Generated and local data
+runs/
+assets/cache
+assets/generated/
+# Dataset output directories and bulky artefacts
+data/
+datasets/
+data/**/*.npz
+data/**/*.h5
+data/**/*.mp4
+runs/**/*.npz
+runs/**/*.h5
+runs/**/*.mp4
+*.h5
+*.hdf5
+*.mp4
+*.npz
+!tests/fixtures/*.npz
