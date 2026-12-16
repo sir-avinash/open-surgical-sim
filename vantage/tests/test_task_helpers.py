@@ -16,6 +16,9 @@ class ModulesImport(unittest.TestCase):
                 continue
             try:
                 importlib.import_module(info.name)
+            except ModuleNotFoundError as exc:
+                if exc.name != 'torch':           # the dataset loader needs torch, an optional extra
+                    failed[info.name] = f'{type(exc).__name__}: {exc}'
             except Exception as exc:       # report all failures at once
                 failed[info.name] = f'{type(exc).__name__}: {exc}'
         self.assertEqual(failed, {})
