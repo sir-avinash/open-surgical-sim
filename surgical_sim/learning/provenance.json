@@ -1,0 +1,259 @@
+{
+  "source_commit": "cb797f360bb16ea629b449cb902a1dae60c46e81",
+  "source_root": "third_party/surrol/dev/rl",
+  "files": {
+    "utils.py": {
+      "source": "utils/general_utils.py",
+      "sha256": "54d61cd51f7efa336d9cdff96a8973db5c16d4f12874bf475b064b9803cbfc0c",
+      "definitions": [
+        "AttrDict",
+        "listdict2dictlist",
+        "joinListDictList",
+        "joinListDict",
+        "joinListList"
+      ]
+    },
+    "subnetworks.py": {
+      "source": "modules/subnetworks.py",
+      "sha256": "296d61f89ea8a0b2f06261e09314ed4a49a6d41c7faf7ec1d56eebd317e94d1d",
+      "definitions": [
+        "MLP",
+        "Discriminator"
+      ]
+    },
+    "distributions.py": {
+      "source": "modules/distributions.py",
+      "sha256": "9a70865b7f4fc27d57765449fb59e94d550362d37da37a7b1f2217457dc98cfe",
+      "definitions": [
+        "TanhTransform",
+        "SquashedNormal"
+      ]
+    },
+    "policies.py": {
+      "source": "modules/policies.py",
+      "sha256": "641a2cdbe212e325cdc123397643585e38634cef3d0673bebf4a4ba8d42f4266",
+      "definitions": [
+        "DeterministicActor",
+        "StochasticActor"
+      ]
+    },
+    "critics.py": {
+      "source": "modules/critics.py",
+      "sha256": "15b3cd1833ec6459476d8820e7331482661f315f5aa5b3529aae9a4cbd44a684",
+      "definitions": [
+        "Critic",
+        "DoubleCritic"
+      ]
+    },
+    "normalizer.py": {
+      "source": "components/normalizer.py",
+      "sha256": "8d6d85e3ef5553d0eee05456266fbd9bf3e95175aeec00faf16c79368a36a54e",
+      "definitions": [
+        "Normalizer"
+      ]
+    },
+    "replay_buffer.py": {
+      "source": "modules/replay_buffer.py",
+      "sha256": "9ed17af4bc7b7305c5af5f9b832110156fc354256d9ca82e6966f2a8a0b04b49",
+      "definitions": [
+        "HerReplayBuffer",
+        "HERSampler",
+        "HERSamplerSeq"
+      ]
+    },
+    "replay_cache.py": {
+      "source": "utils/rl_utils.py",
+      "sha256": "80320dbe009c2a64f21575638604cb7821a788edf71190798bbc0591e6dc7adb",
+      "definitions": [
+        "ReplayCache"
+      ]
+    },
+    "mpi.py": {
+      "source": "utils/mpi.py",
+      "sha256": "b3f15744a60c0605ebe7016f46f1958243a67d4a8f747521001fa9fbec25214b",
+      "definitions": [
+        "sync_networks",
+        "_get_flat_params",
+        "_set_flat_params",
+        "update_mpi_config",
+        "mpi_sum",
+        "mpi_gather_experience_episode",
+        "mpi_gather_experience_rollots",
+        "mpi_gather_experience_transitions",
+        "mpi_gather_experience",
+        "mpi_gather_rollouts",
+        "mpi_gather_experience_successful_transitions"
+      ]
+    },
+    "agents/base.py": {
+      "source": "agents/base.py",
+      "sha256": "c3aa15db8c8d03950fd934dd742c37e35e62dcbd529fb40644a2baaea863c6dd",
+      "definitions": [
+        "BaseAgent"
+      ]
+    },
+    "agents/ddpg.py": {
+      "source": "agents/ddpg.py",
+      "sha256": "b7ce25e2f3cd627c9b5632fd0f02d65e116b090f6625d6e99168cccc71968f0c",
+      "definitions": [
+        "DDPG"
+      ]
+    },
+    "agents/ddpgbc.py": {
+      "source": "agents/ddpgbc.py",
+      "sha256": "7ee61b68b421d4622a44e44b0c7c7672ede2c422e9da0762179f13508b453ffd",
+      "definitions": [
+        "DDPGBC"
+      ]
+    },
+    "agents/bc.py": {
+      "source": "agents/bc.py",
+      "sha256": "f30d2b246b456ff8742afd0199cf343d14cfeae8022d429f0809895f2c23139a",
+      "definitions": [
+        "BC"
+      ]
+    },
+    "agents/dex.py": {
+      "source": "agents/dex.py",
+      "sha256": "61cf83c58871de09fbaed52b47ce1e0f37c31d162596ec72c5829a1475af0d34",
+      "definitions": [
+        "DEX"
+      ]
+    },
+    "agents/sac.py": {
+      "source": "agents/sac.py",
+      "sha256": "076ae62209399e0b310224fbeb5386648bc9118b21fe18531867146d4a6e3c1f",
+      "definitions": [
+        "SAC"
+      ]
+    },
+    "agents/sqil.py": {
+      "source": "agents/sqil.py",
+      "sha256": "855c85ad2d0497baefcf8f6071afa75036b9f9bf0e2b2f17530a8acda66f81a1",
+      "definitions": [
+        "SQIL"
+      ]
+    },
+    "agents/awac.py": {
+      "source": "agents/awac.py",
+      "sha256": "e914a5274268bd820105ed8a681a672d101bd52c63b1a219e2cc11effc96bd38",
+      "definitions": [
+        "AWAC"
+      ]
+    },
+    "agents/amp.py": {
+      "source": "agents/amp.py",
+      "sha256": "4cac0466180d2deeabca28bb9485fd8e54b319f3632cf0a85ccb742ee5ea052d",
+      "definitions": [
+        "AMP"
+      ]
+    },
+    "agents/col.py": {
+      "source": "agents/col.py",
+      "sha256": "a548fca076bf0eb227a58f9733476a891448cfb3087299d44d83e994ca466c5c",
+      "definitions": [
+        "CoL"
+      ]
+    },
+    "configs/ddpg.yaml": {
+      "source": "configs/agent/ddpg.yaml",
+      "sha256": "a89083959496918f9efa61a50767845acd3ee83d45fd5b51fef2b1d5c09a897d"
+    },
+    "configs/ddpgbc.yaml": {
+      "source": "configs/agent/ddpgbc.yaml",
+      "sha256": "38f8051a3b74c3147232c721a9719a0150979d523ed9692d7cab22e0b008971e"
+    },
+    "configs/bc.yaml": {
+      "source": "configs/agent/bc.yaml",
+      "sha256": "6aaa273ef99292a673c5a92472c334ba7f94ab32963bddf88a412cffac10dd29"
+    },
+    "configs/dex.yaml": {
+      "source": "configs/agent/dex.yaml",
+      "sha256": "b8699d94b2e11b649cfbcc47b6c57c53d04fea66bc8b182514c5848b62b8ab43"
+    },
+    "configs/sac.yaml": {
+      "source": "configs/agent/sac.yaml",
+      "sha256": "9c6b32b575a581cd4eea8f2724f52435f2b1fe3d5453b2920a1083b29d6b159e"
+    },
+    "configs/sqil.yaml": {
+      "source": "configs/agent/sqil.yaml",
+      "sha256": "a5b649fffe697d48cb6588a675ce7aa2bf5feb802d001cb0e4f3b30cfecb1826"
+    },
+    "configs/awac.yaml": {
+      "source": "configs/agent/awac.yaml",
+      "sha256": "c1d336d0aed9bbd5377849dc580097a02c0e2dd6dd22c8eb92c177d1bf9785d6"
+    },
+    "configs/amp.yaml": {
+      "source": "configs/agent/amp.yaml",
+      "sha256": "d3a33b65b9dd495b2db821e205a5c53ad893fe6f143f7265e2a9b1f07991be74"
+    },
+    "configs/col.yaml": {
+      "source": "configs/agent/col.yaml",
+      "sha256": "851141578f8b221e6aaa1857db99c0242ff16bffe913aaf1d010247aff9f025e"
+    },
+    "agents/rlpd.py": {
+      "source_root": "third_party/surrol/learning/Benchmark/state_based/rl",
+      "source": "agents/rlpd.py",
+      "source_commit": "10f7c8fbb8f6585cb41e09a2ff9231b126266765",
+      "sha256": "171174931fa8bce1e99f0eb19765dd2192fd7d28c183ba694460dcdf9b42c308",
+      "definitions": [
+        "RLPD"
+      ]
+    },
+    "configs/rlpd.yaml": {
+      "source_root": "third_party/surrol/learning/Benchmark/state_based/rl",
+      "source": "configs/agent/rlpd.yaml",
+      "source_commit": "10f7c8fbb8f6585cb41e09a2ff9231b126266765",
+      "sha256": "bad4db397317756120d56908fff2453e9ad2fd2d810b00c926be930ea412c6e3"
+    },
+    "agents/rlif.py": {
+      "source_root": "third_party/surrol/learning/Benchmark/state_based/rl",
+      "source": "agents/rlif.py",
+      "source_commit": "10f7c8fbb8f6585cb41e09a2ff9231b126266765",
+      "sha256": "067ce5c941b6b749ce4087b8bb14fc94c9bc7626eb9fc9c321ebdf47371f315c",
+      "definitions": [
+        "RLIF"
+      ]
+    },
+    "configs/rlif.yaml": {
+      "source_root": "third_party/surrol/learning/Benchmark/state_based/rl",
+      "source": "configs/agent/rlif.yaml",
+      "source_commit": "10f7c8fbb8f6585cb41e09a2ff9231b126266765",
+      "sha256": "6d2ad5de6c9c3d9812207af89335db0dd5d48a043ba83566550661d88652166d"
+    },
+    "samplers.py": {
+      "source": "modules/samplers.py",
+      "sha256": "e8ceb937db217ef6e7f1db6fc1276d85f8a57a0f7e1fa5bc529ca653a0a07fb3",
+      "definitions": [
+        "Sampler",
+        "HierarchicalSampler"
+      ]
+    },
+    "meters.py": {
+      "source": "utils/general_utils.py",
+      "sha256": "54d61cd51f7efa336d9cdff96a8973db5c16d4f12874bf475b064b9803cbfc0c",
+      "definitions": [
+        "RecursiveAverageMeter",
+        "map_dict",
+        "map_recursive",
+        "map_recursive_list",
+        "make_recursive",
+        "make_recursive_list"
+      ]
+    },
+    "rollout_storage.py": {
+      "source": "utils/rl_utils.py",
+      "sha256": "80320dbe009c2a64f21575638604cb7821a788edf71190798bbc0591e6dc7adb",
+      "definitions": [
+        "RolloutStorage"
+      ]
+    }
+  },
+  "adaptations": [
+    "Qualified package imports; selected flat-task definitions only.",
+    "MPI imports deferred until collectives are requested; destination follows each state tensor device instead of hard-coded cuda:0. Source collection/configuration helpers and their original semantics are preserved.",
+    "Original learning equations, replay sampling and normalization behavior retained.",
+    "Whitespace normalized in configuration files; source configuration values preserved, including Hydra scientific-notation learning rates.",
+    "RLPD and RLIF use the SR-VPPV update classes. Shared network/normalizer definitions are identical to Dev; their BaseAgent numerical methods are also identical (the newer source only comments out MPI synchronization)."
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "source_commit": "cb797f360bb16ea629b449cb902a1dae60c46e81",
+  "files": {
+    "model.py": {
+      "source": "third_party/surrol/dev/rl/modules/model.py",
+      "sha256": "044dfd1433addd56cffec5e0a63c21bcb6c1917bfd0be1b30a375a1f17e85e0b"
+    },
+    "gpt2.py": {
+      "source": "third_party/surrol/dev/rl/modules/trajectory_gpt2.py",
+      "sha256": "afa3bd641f8a2d8f67378355375f958afe612ecedd2a1fab96cf20090b5ea651"
+    },
+    "goal_conditioned.py": {
+      "source": "third_party/surrol/dev/rl/agents/goal_conditioned_decision_transformer.py",
+      "sha256": "3219567e4aa4afb7e738bb6c82afa1aeb11276b17fb33d4ddb319f09e14f2446"
+    },
+    "trainer.py": {
+      "source": "third_party/surrol/dev/rl/trainers/trainer.py",
+      "sha256": "dd0f202dded5a2fb0f9c02b7bb405f90c672ae563b645c072ebf510e857928ce"
+    },
+    "seq_trainer.py": {
+      "source": "third_party/surrol/dev/rl/trainers/seq_trainer.py",
+      "sha256": "d25a7f2b8de6a53eafa16abc3ebc5e5775cb3c0e12b2ddbca4b32f1dda130bb9"
+    },
+    "data_source.py": {
+      "source": "third_party/surrol/dev/rl/utils/surrol_data.py",
+      "sha256": "af839557c6aab7f4501c09b714813a6d731e60247a6d5a40bc8984b9dfe3d3ef"
+    },
+    "model_loader.py": {
+      "source": "third_party/surrol/dev/rl/utils/model_loader.py",
+      "sha256": "463960879f4b8f0a0838639eb04ea3a2137182026f02bd3381ee7f6e4ead0f9b"
+    }
+  },
+  "dependencies": {
+    "transformers": "4.40.2",
+    "tokenizers": "0.19.1"
+  },
+  "adaptations": [
+    "Local package imports",
+    "Docstring decorator tokenizer_class renamed processor_class for Transformers 4.40.2",
+    "Missing legacy GPT2Config.n_ctx falls back to n_positions; explicit n_ctx preserved",
+    "Trailing whitespace normalized; no numerical changes",
+    "data_source.py: the __main__ demo reads its dataset directory from SURROL_SINGLE_DEMO_ROOT instead of an upstream author path",
+    "data.py replaces source directory/pickle reading with validated numerical episodes; sequence preprocessing and item packing are preserved",
+    "PretrainedModelBuilder explicitly loads tensor state dictionaries on CPU with weights_only=True; original module layout and backbone defaults retained"
+  ],
+  "licenses": {
+    "model.py": "MIT; ../LICENSE",
+    "goal_conditioned.py": "MIT; ../LICENSE",
+    "gpt2.py": "Apache-2.0; LICENSE-GPT2",
+    "trainer.py": "MIT; ../LICENSE",
+    "seq_trainer.py": "MIT; ../LICENSE",
+    "data_source.py": "MIT; ../LICENSE",
+    "model_loader.py": "MIT; ../LICENSE"
+  },
+  "scope": "Sequence model, trainer, numeric data and rollout APIs; full learning reproduction remains unverified",
+  "evaluator": {
+    "source": "third_party/surrol/dev/rl/utils/evaluation.py",
+    "sha256": "0a4dc5457c349f9e9c0fcc10a3e433d06a76c86fc8f1bd2866c2e32f15ce108d",
+    "unchanged_methods": [
+      "step_batch"
+    ],
+    "adaptations": [
+      "Constructor uses Newton make(task) or explicit env; close releases only internally constructed environment",
+      "step stores float(reward) in the Torch history tensor because Torch 2.11 rejects numpy.float32 scalar assignment; return-target arithmetic otherwise unchanged"
+    ]
+  },
+  "pretrained_initialization": {
+    "source": "third_party/surrol/dev/rl/trainers/gcdt_trainer.py",
+    "sha256": "040e145151d54942252283fa06585ad961e08afef8f65aca7a7c6414d88939c8",
+    "definition": "experiment: use_pretrained initialization block",
+    "adaptations": [
+      "Explicit helper receives task dimensions and context length",
+      "Retains loading unused task heads and fresh-head initialization; source random-number consumption preserved",
+      "Backbone configuration is source-fixed; CLI rejects conflicting architecture overrides"
+    ]
+  },
+  "pretraining": {
+    "source": "third_party/surrol/dev/rl/trainers/gcdt_trainer.py",
+    "sha256": "040e145151d54942252283fa06585ad961e08afef8f65aca7a7c6414d88939c8",
+    "definition": "experiment_pretrain",
+    "license": "MIT; ../LICENSE",
+    "adaptations": [
+      "Caller-supplied task dimensions, data factory, output root and iteration budget",
+      "Numeric CLI retains supplied task IDs; no implicit main-to-Dev aliasing",
+      "Return per-round task order and losses; validate dimensions and directory names",
+      "Source shared modules, fixed backbone configuration, per-visit optimizer reset, scheduler and split checkpoint layout preserved"
+    ]
+  }
+}
