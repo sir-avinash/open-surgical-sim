@@ -190,3 +190,45 @@ repository ships no data):
   guaranteed; the ambient light is one value per wave; cameras can still sit against an ECM link (only up to 160 vertices per arm link are
   tested); the regrasp row is the hardest to see (a 1.2-1.6 px wire); optical flow is not produced; physics runs sequentially inside a
   wave and the weld-assisted and proxy flags above apply to every episode.
+
+## A small real run through the whole pipeline
+
+To check the tools together on real renders, one run used all seven tasks, episodes 0 (train split) and 10 (test split), four cameras each
+(two training cameras and the two held-out slots), seed base 2000, with the harness options on:
+
+```bash
+python -m vantage generate --ep 0  --k 4 --out raw --seed-base 2000 --fixes default --scene-rules --markers
+python -m vantage generate --ep 10 --k 4 --out raw --seed-base 2000 --fixes default --scene-rules --markers      # a second process, at the same time
+python -m vantage generate --ep 0  --k 4 --out raw_det --physics-only --fixes default --seed-base 2000          # determinism re-run
+python -m vantage assemble --out ds --task peg=raw/episodes/peg ...                                          # as above
+python -m vantage validate-raw --raw raw --raw-det raw_det --markers-dir raw/markers --out checks.json
+python -m vantage validate-geometry --dataset-dir raw --out geometry.json
+python -m vantage validate-rules --raw raw --out rules.json
+LEWAM_ROOT=<LeWAM checkout> python -m vantage validate --dataset-dir ds --episodes-dir raw/episodes --out format.json
+```
+
+It produced 14 episodes (1,579 frames in the episode-0 wave and 1,867 in the episode-10 wave, 13,784 images; wave of episode 0: 831 s with 204 s of rendering at 31 images/s, wave of
+episode 10: 1,164 s with 385 s at 19 images/s while the other wave rendered), 4.3 GB of raw files and a 3.7 GB dataset with its decompressed copy.
+Two episodes per task are not a rate: every verdict below is a statement about these 14 episodes, and the checks that need a spread of draws or a
+validation episode are expected to fail or to report empty splits.
+
+| check | verdict | numbers |
+| --- | --- | --- |
+| P1 plumbing, L2 fixed cameras, C2 box fraction, G3 labels in frame, R1 readback, R3 distinct draws | pass | |
+| R4 determinism (physics-only re-run of episode 0) | pass | world labels bitwise equal for all seven tasks |
+| S1 strict success per task (needs 2 of 2) | fail | peg, needlepick, regrasp, pickplace, rings, grape 2/2; bipeg 1/2 (episode 0 aborted at the handover confirmation, the failure the status table lists) |
+| C1 viewpoint spread (azimuth 60, elevation 20, field of view 10 degrees) | fail | four cameras cannot always span it: regrasp elevation 11.9, pickplace azimuth 47.0 and field of view 8.1 degrees |
+| R2 coverage of each randomization range (60%) | fail | two draws cover 1% to 77% of a range |
+| V2 contrast of recoloured and fixed-colour objects (90% of visible frames) | fail | fixed-colour bipeg and rings objects against the drawn table, as listed under known weaknesses |
+| validate-rules (eye, view segment, chain clearance, needle width, contrast, exposure) | pass | all seven rules |
+| G1 tool-tip reprojection | fail | 53 of 56 cameras had at least 5 matches; median at most 1.0 px in 51 of 53, 95th percentile at most 2.5 px in 49 of 53; worst camera 1.42 and 4.06 px |
+| G2 triangulation (3.0 mm) | pass | worst file median 0.72 mm |
+| G3 tool in view (0.95) | pass | 1.0 |
+| F1-F3, F6-F12 | pass | F6 (LeWAM adapter, two cameras, both frame sources) ran against a LeWAM checkout |
+| F4 multi-view groups | fail | 70 of 1000 groups: the two held-out cameras of the pickplace episode 0 share the clamped 35 degree field of view, so two views have identical intrinsics |
+| F5 loader (registered thresholds) | fail | streaming loader 1,960 samples/s with 4 workers (at least 150 expected) but 1.56 GiB peak worker memory against the registered 1.5 GiB; with the amendment (memory above the batch payload) 0.30 GiB, which passes; the default loader needs 2.33 GiB above its payload and does not |
+
+The throughput of F5 is an upper bound for a dataset this small, which the page cache holds. The run also found three defects in the tools, now
+fixed: F7 raised on a dataset with fewer than 200 frames, F12 raised when the dataset has no validation episode (and any raising check lost the
+whole report), and the grid tool raised on its default contact-sheet episodes. Noted but not changed: the noise table texture is not seamless
+at the left edge, because the cubic resize that builds it mirrors at the border.
