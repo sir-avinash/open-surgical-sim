@@ -20,13 +20,8 @@ os.environ.setdefault('OMP_NUM_THREADS', '1')
 import numpy as np
 
 from vantage.validation import causality_meter as AIC
-
-S = 5.
-EXTRA = 5            # actions after the oracle's retreat is finished; the last 4 are judged (Rule C)
-JUDGE = 4
-CARRY_LOSS_TICKS = 24
-V_TOL = {'peg': .005 * S, 'bipeg': .005 * S, 'pickplace': .01}   # sim units/s
-W_TOL = {'peg': .5, 'bipeg': .5, 'pickplace': 1e9}
+from vantage.validation import rule_c as RC
+from vantage.validation.rule_c import S, EXTRA, JUDGE, CARRY_LOSS_TICKS, V_TOL, W_TOL    # the judgement itself lives in rule_c (pure, unit-tested)
 MAX_STEPS = {'peg': 120, 'bipeg': 240, 'pickplace': 160}
 
 
@@ -167,61 +162,31 @@ def run_episode(task, seed, mode, cap, outdir, tag):
         if extra >= EXTRA: break
     ticks = len(hk.rows)
     # ---- Rule C
-    last = acts[-JUDGE:] if len(acts) >= JUDGE and extra >= EXTRA else []
-    def ok_action(a):
-        if a['weld'] or any(a['ins']): return False
-        if not a['success']: return False
-        if any(ws > min(thr_c, V_TOL[task] / S * 1000.) for ws in a['wspeed']): return False
-        if any(w > W_TOL[task] for w in a['w']): return False
-        if task in ('peg',): return a['dz_m'] < .0006
-        if task == 'bipeg': return abs(a['dz_m']) < .0007
-        if task == 'pickplace': return all(p['touch'] and p['bottom_mm'] <= 2. for p in a['plate'])
-        return False
     # amendment 1: steadiness = 24-tick window speed (the meter's own measure, averages out the solver jitter) below min(V_TOL real, meter threshold)
     wsp_all = AIC.windowed_speed(pk_for_speed(mt), 24)
     thr_c = cfg['speed_thr_mm_s_per_task'][task]
     for a in acts:
         a['wspeed'] = [float(wsp_all[a['tick'] - 1, mt.native_obj.index(o)]) for o in objs]
-    vlim = V_TOL[task] / S * 1000. if False else None
-    ruleC = bool(last) and all(ok_action(a) for a in last)
-    if task == 'peg': ruleC = ruleC and 'peg' in release
-    if task == 'bipeg': ruleC = ruleC and pol.phase == 'done' and pol.handover_info is not None and pol.handover_info.get('confirmed')
-    if task == 'pickplace': ruleC = ruleC and pol.phase == 'done'
+    ruleC = RC.rule_c(acts, task, thr_c, extra, released='peg' in release, oracle_done=getattr(pol, 'phase', None) == 'done',
+                      handover_confirmed=bool(getattr(pol, 'handover_info', None) is not None and pol.handover_info.get('confirmed')))
     # old (stock) predicate for the before/after comparison: env success at the end of the oracle's retreat, as the existing checkers
     rec.update(steps=len(acts), finished=bool(extra >= EXTRA), first_success=first_success, success_env_last=bool(acts[-1]['success']),
                success_strict=bool(ruleC), ruleC_last_actions=[dict(success=a['success'], weld=a['weld'], ins=a['ins'], v=a['v'], w=a['w'],
                **{k: a[k] for k in a if k in ('wspeed', 'dz_m', 'plate', 'yaw_err', 'tilt', 'dz', 'board_contact')}) for a in acts[-JUDGE:]],
                phase_final=getattr(pol, 'phase', None), release=release, ticks=ticks)
     # ---- Rule B: carry drop (fewer than both jaws of any arm on the object for >= 24 consecutive ticks while the oracle still holds)
-    hold_phase = {'peg': ('descend', 'lean', 'transport'), 'bipeg': ('h_confirm', 'h_open', 'h_clear', 'transport', 'descend', 'lean'),
-                  'pickplace': ('lift', 'transport', 'lower', 'settle')}[task]
-    # per tick phase from the meter rows
     phases = [x['phase'] for x in mt.rows]
-    drops = []
-    for oi in range(len(objs)):
-        run = 0; worst = 0; started = False
-        ix = mt.native_obj.index(objs[oi])
-        z = np.array([x['com'][ix][2] for x in mt.rows])
-        z0 = z[:5].mean()
-        for t, (r, ph) in enumerate(zip(hk.rows, phases)):
-            if task == 'pickplace' and r['k'] != oi: run = 0; continue
-            lifted = z[t] > z0 + .025
-            if lifted and ph in hold_phase: started = True
-            if not started or ph not in hold_phase: run = 0; continue
-            held = bool(r['both'][oi].any()) or bool(r['sup'][oi])      # amendment 1: a seated/supported object is not dropped
-            run = 0 if held else run + 1
-            worst = max(worst, run)
-        drops.append(worst)
+    z = [np.array([x['com'][mt.native_obj.index(objs[oi])][2] for x in mt.rows]) for oi in range(len(objs))]
+    drops = RC.carry_loss_runs(task, phases, [r['k'] for r in hk.rows], [r['both'] for r in hk.rows], [r['sup'] for r in hk.rows], z, len(objs))
     rec['carry_max_loss_ticks'] = drops
-    rec['drop'] = bool(any(d >= CARRY_LOSS_TICKS for d in drops))
+    rec['drop'] = RC.is_drop(drops)
     # ---- gentle metrics
-    open_tick = min([r['tick'] for r in release.values()] or [None]) if release else None
-    pen = np.array([r['pen'] for r in hk.rows])
-    rec['retreat_penetration_sim'] = float(pen[open_tick:].max()) if open_tick is not None else None
-    rec['retreat_penetration_mm_SI'] = None if open_tick is None else float(pen[open_tick:].max() / S * 1000)
+    pen = np.array([r['pen'] for r in hk.rows]); pen_obj = np.array([r['pen_obj'] for r in hk.rows])
+    pen_after, pen_obj_after = RC.retreat_penetration(pen, pen_obj, [r['tick'] for r in release.values()])
+    rec['retreat_penetration_sim'] = pen_after
+    rec['retreat_penetration_mm_SI'] = None if pen_after is None else pen_after / S * 1000
     rec['penetration_all_sim'] = float(pen.max())
-    pen_obj = np.array([r['pen_obj'] for r in hk.rows])
-    rec['retreat_jaw_object_penetration_mm_SI'] = None if open_tick is None else float(pen_obj[open_tick:].max() / S * 1000)
+    rec['retreat_jaw_object_penetration_mm_SI'] = None if pen_obj_after is None else pen_obj_after / S * 1000
     if task == 'bipeg':
         rec['handover'] = pol.handover_info; rec['release_info'] = pol.release_info; rec['lean_info'] = pol.lean_info
     if task == 'peg':
