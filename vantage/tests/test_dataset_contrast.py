@@ -137,6 +137,14 @@ class EnforceLoop(unittest.TestCase):
         self.assertEqual(built, [1, 2]); self.assertTrue(rec[0]['accepted']); self.assertEqual(len(rec[0]['attempts']), 3)
         self.assertEqual(rec[0]['attempts'][0]['failing'], {3: 0.0}); self.assertEqual(rec[0]['attempts'][2]['failing'], {})
 
+    def test_a_smaller_bound_is_honoured_and_recorded(self):
+        h, calls = self.hub([False] * 10)
+        built = []
+        def rebuild(c, attempt, hist):
+            built.append(attempt); n = self.clone(c.idx); n.n_built = attempt; return n
+        clones, rec = h.enforce_contrast([self.clone(0)], rebuild, log=lambda m: None, max_tries=3)
+        self.assertEqual(built, [1, 2, 3]); self.assertEqual(rec[0]['max_tries'], 3); self.assertFalse(rec[0]['accepted'])
+
     def test_gives_up_after_the_registered_number_of_redraws(self):
         h, calls = self.hub([False] * (C.CONTRAST_MAX_TRIES + 1))
         built = []

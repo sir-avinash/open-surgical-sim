@@ -380,14 +380,15 @@ class Hub:
         for c in clones: self.detach_seg(c)
         return res
 
-    def enforce_contrast(self, clones, rebuild, log=print):
+    def enforce_contrast(self, clones, rebuild, log=print, max_tries=None):
         """Rejection rule on rendered pixels: a clone is accepted when every critical object passes the pixel contrast against its actual neighbours in at least
         C.PIX_PROBE_PASS of its measurable samples; otherwise the clone is rebuilt with appearance sub-draw `attempt` (table surface, recoloured roles; deterministic from the seed),
         up to C.CONTRAST_MAX_TRIES redraws. `rebuild(old_clone, attempt, history)` returns the new clone. Returns (clones, {idx: record})."""
         from . import contrast as CT
-        rec = {c.idx: dict(attempts=[], accepted=False) for c in clones}
+        max_tries = C.CONTRAST_MAX_TRIES if max_tries is None else int(max_tries)
+        rec = {c.idx: dict(attempts=[], accepted=False, max_tries=max_tries) for c in clones}
         clones = list(clones)
-        for attempt in range(C.CONTRAST_MAX_TRIES + 1):
+        for attempt in range(max_tries + 1):
             todo = [c for c in clones if not rec[c.idx]['accepted']]
             if not todo: break
             res = self.contrast_probe(todo)
@@ -400,7 +401,7 @@ class Hub:
                 if not bad: rec[c.idx]['accepted'] = True
                 else: failing.append(c)
             log(f'  contrast attempt {attempt}: ' + ', '.join(f'{c.task}={"ok" if rec[c.idx]["accepted"] else sorted(rec[c.idx]["attempts"][-1]["failing"])}' for c in todo))
-            if attempt == C.CONTRAST_MAX_TRIES: break
+            if attempt == max_tries: break
             for c in failing:
                 new = rebuild(c, attempt + 1, c.attempts)
                 clones[clones.index(c)] = new

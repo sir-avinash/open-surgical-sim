@@ -196,6 +196,13 @@ class Pipeline(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ds(tasks=['SynthTwo'], views=11, split='train')
 
+    def test_items_carry_the_target_ring_and_synthetic_data_have_none(self):
+        it = self.ds(tasks=['SynthTwo'], views=1, W=5).get((0, 1, (0,), 2))
+        self.assertEqual(int(it['target_ring']), -1)                                  # `ep_target_ring` is -1 outside NeedleRings
+        import h5py
+        with h5py.File(os.path.join(self.dir, 'SynthTwo.h5'), 'r') as f:
+            self.assertEqual(f['ep_target_ring'].dtype, np.int16); self.assertTrue((f['ep_target_ring'][:] == -1).all())
+
     def test_camera_frame_actions_differ_between_views_but_agree_in_world(self):
         ds = self.ds(tasks=['SynthTwo'], views=2, W=10, normalize=False)
         it = ds.get((0, 1, (0, 5), 2))

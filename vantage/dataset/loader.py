@@ -149,6 +149,7 @@ class _TaskData:
             self.ep_offset, self.ep_len = rd('ep_offset').astype(np.int64), rd('ep_len').astype(np.int64)
             self.ep_split, self.cam_heldout = rd('ep_split'), rd('cam_heldout').astype(bool)
             self.task_id = int(f['ep_task_id'][0])
+            self.target_ring = rd('ep_target_ring').astype(np.int64) if 'ep_target_ring' in f else np.full(len(self.ep_len), -1, np.int64)      # NeedleRings target ring id, -1 otherwise
             self.intr, self.T_wc, self.desc = rd('cam_intrinsics'), rd('cam_world_from_cam'), rd('cam_descriptor')
             self.pose_w = rd('tool_pose_world')
             self.pose_cam = np.stack([rd(f'tool_pose_cam{k}') for k in range(self.K)])      # (K,N,n,7)
@@ -291,7 +292,7 @@ class VantageDataset(Dataset):
             action_cam=act_cam.astype(np.float32), action_cam_raw=act_cam_raw,
             action_world=act_w_raw, action_world_norm=act_w,
             timestamps=td.timestamp[np.concatenate([rc, rf])], progress=td.progress[off + t],
-            gripper_state=td.gstate[rc], task_id=np.int64(td.task_id), ep=np.int64(ep), t=np.int64(t),
+            gripper_state=td.gstate[rc], task_id=np.int64(td.task_id), target_ring=np.int64(td.target_ring[ep]), ep=np.int64(ep), t=np.int64(t),
             cam=np.array(cams, np.int64), context_t=ctx_t.astype(np.int64), future_t=fut_t.astype(np.int64),
             tool_mask=np.arange(self.n_max if self.pad_tools else n) < n, **extra)
         # tool padding to n_max

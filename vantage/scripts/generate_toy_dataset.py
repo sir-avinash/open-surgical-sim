@@ -61,6 +61,7 @@ def main():
     ap.add_argument('--markers', action='store_true'); ap.add_argument('--timing-only', action='store_true'); ap.add_argument('--physics-only', action='store_true', help='determinism re-run: write world labels + meta only (no render)')
     ap.add_argument('--rt', type=int, default=4); ap.add_argument('--seed-base', type=int, default=SEED_BASE)
     ap.add_argument('--fixes', default='none', help='oracle/harness options (tasks.ALL_FIXES: comma list, `default`, `all` or `none`)'); ap.add_argument('--scene-rules', action='store_true', help='viewpoint rules: all-geometry clearance + needle width; appearance contrast and exposure rejection are always on with this flag')
+    ap.add_argument('--contrast-max-tries', type=int, default=None, help='redraws of the appearance allowed by the pixel contrast rule (default config.CONTRAST_MAX_TRIES); a wave that crashed the renderer after many clone rebuilds is repeated with a smaller bound, recorded in the episode meta')
     ap.add_argument('--debug-trunc', type=int, default=0, help='testing only: keep the first N (odd) frames of every rollout')
     a = ap.parse_args()
     if a.out is None:
@@ -129,7 +130,7 @@ def main():
         def rebuild(c, attempt, hist):
             hub.remove(c); c.ro.rdraw['appearance_attempt'] = attempt
             return hub.add_clone(c.idx, c.ro, c.rdraw, c.cams, depth=(split == 2), seg=False, attempt=attempt, history=hist)
-        t0 = time.time(); clones, crec = hub.enforce_contrast(clones, rebuild, log=lambda m: print(m, flush=True))
+        t0 = time.time(); clones, crec = hub.enforce_contrast(clones, rebuild, log=lambda m: print(m, flush=True), max_tries=a.contrast_max_tries)
         for c in clones:
             timing[c.task]['contrast_attempts'] = len(crec[c.idx]['attempts']); timing[c.task]['contrast_accepted'] = crec[c.idx]['accepted']
         print(f'contrast rule {time.time() - t0:.0f}s', flush=True)
