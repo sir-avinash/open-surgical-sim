@@ -8,22 +8,36 @@ import numpy as np
 from . import config as C
 
 S = 5.0
-LO = np.array([C.CAM_AZ_REL[0], C.CAM_EL[0], C.CAM_VFOV[0], C.CAM_DIST_BACKOFF[0]])
-HI = np.array([C.CAM_AZ_REL[1], C.CAM_EL[1], C.CAM_VFOV[1], C.CAM_DIST_BACKOFF[1]])
 
 
-def to_unit(d):
-    return (np.asarray(d, float) - LO) / (HI - LO)
+def ranges_for(task=None):
+    """(lo, hi) arrays of the descriptor region (az_rel, el, vfov, back-off) of a task (`config.CAM_RANGES` with the per-task overrides)."""
+    r = dict(C.CAM_RANGES); r.update(C.CAM_RANGES_TASK.get(task, {}) if task else {})
+    return np.array([r[k][0] for k in ('az', 'el', 'fov', 'backoff')], float), np.array([r[k][1] for k in ('az', 'el', 'fov', 'backoff')], float)
 
 
-def from_unit(u):
-    return LO + np.asarray(u, float) * (HI - LO)
+LO, HI = ranges_for(None)
 
 
-def heldout_set():
-    """Farthest-point selection of C.HELDOUT_N descriptors from a seeded candidate pool in the unit cube. Deterministic; independent of any rollout."""
-    rng = np.random.default_rng(C.HELDOUT_SEED)
-    pool = rng.uniform(size=(C.CAND_POOL, 4))
+def to_unit(d, task=None):
+    lo, hi = ranges_for(task)
+    return (np.asarray(d, float) - lo) / (hi - lo)
+
+
+def from_unit(u, task=None):
+    lo, hi = ranges_for(task)
+    return lo + np.asarray(u, float) * (hi - lo)
+
+
+def heldout_set(task=None):
+    """Farthest-point selection of C.HELDOUT_N descriptors from a seeded candidate pool in the unit cube. Deterministic; independent of any rollout.
+
+    The pool lies inside the cube inset by HELDOUT_RADIUS / 2 on every side, so the jitter of a held-out camera never leaves the region and never needs clipping
+    (clipping put two held-out cameras of one episode on the same vertical fov bound in an earlier version)."""
+    seed = C.HELDOUT_SEED + (0 if task is None else 1000 * (C.TASK_ID[task] + 1))
+    rng = np.random.default_rng(seed)
+    m = C.HELDOUT_RADIUS / 2
+    pool = rng.uniform(m, 1 - m, size=(C.CAND_POOL, 4))
     chosen = [int(np.argmin(np.linalg.norm(pool - 0.5, axis=1)))]   # start from the candidate nearest the centre
     dist = np.linalg.norm(pool - pool[chosen[0]], axis=1)
     for _ in range(C.HELDOUT_N - 1):
@@ -56,7 +70,23 @@ def fit_distance(points, direction, tan_v, margin, iters=40):
     return look.fit_camera(points, direction, intr, margin, iters)
 
 
-def make_camera(points, az0_deg, desc, obstacles=None, geom=None, targets=None, needle=None):
+def ball_visible_fraction(eye, R_wc, f_px, ball, chain_frames, clear=None):
+    """Fraction of the sampled frames in which the target ball (world point `ball`) is inside the image and the eye->ball segment keeps `clear` from every sampled
+    arm-chain point of that frame (`chain_frames`: list of (n, 3) arrays). An occlusion proxy: tool shafts and links are thin tubes around the chain."""
+    clear = C.BALL_CLEAR if clear is None else clear
+    uv, z = project_cv(np.asarray(ball, float)[None], eye, R_wc, f_px)
+    inside = bool(z[0] > 0.05 and np.all(np.abs((uv[0] - C.IMG / 2) / (C.IMG / 2)) < C.MAX_NDC_EDGE))
+    if not inside:
+        return 0.0
+    d = np.asarray(ball, float) - eye; L2 = float(d @ d); ok = []
+    for P in chain_frames:
+        t = np.clip((P - eye) @ d / L2, 0., 1.)
+        dist = np.linalg.norm(P - (eye + t[:, None] * d), axis=1)
+        ok.append(bool(dist.min() >= clear))
+    return float(np.mean(ok)) if ok else 1.0
+
+
+def make_camera(points, az0_deg, desc, obstacles=None, geom=None, targets=None, needle=None, ball=None):
     """desc = (az_rel, el, vfov, backoff). Returns dict with eye/target (sim units), matrices and coverage numbers, or (None, reason)."""
     az = np.radians(az0_deg + desc[0]); el = np.radians(desc[1]); vfov = np.radians(desc[2])
     direction = np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
@@ -94,33 +124,60 @@ def make_camera(points, az0_deg, desc, obstacles=None, geom=None, targets=None, 
         needle_px = float(f_px * C.NEEDLE_WIRE_SIM / max(depth, 1e-6))
         if needle_px < C.NEEDLE_MIN_PX:
             return None, f'needle wire {needle_px:.2f} px < {C.NEEDLE_MIN_PX}'
+    ball_frac = None
+    if ball is not None:      # (ball position, per-frame chain points): the red target ball must be in frame and unoccluded in most sampled frames
+        ball_frac = ball_visible_fraction(eye, R, f_px, ball[0], ball[1])
+        if ball_frac < C.BALL_GEOM_MIN:
+            return None, f'target ball visible in {ball_frac:.2f} of the frames'
     T = np.eye(4); T[:3, :3] = R; T[:3, 3] = eye
     gnum = (geom.eye_clearance(eye)[0], geom.segment_clearance(eye, targets)[0]) if geom is not None else (None, None)
-    return dict(needle_px=needle_px, eye_clear=gnum[0], seg_clear=gnum[1], chain_clear=clr, eye=eye, target=target, R_wc=R, f_px=float(f_px), vfov_deg=float(desc[2]), az_rel=float(desc[0]), el=float(desc[1]), backoff=float(desc[3]),
+    return dict(needle_px=needle_px, ball_frac=ball_frac, eye_clear=gnum[0], seg_clear=gnum[1], chain_clear=clr, eye=eye, target=target, R_wc=R, f_px=float(f_px), vfov_deg=float(desc[2]), az_rel=float(desc[0]), el=float(desc[1]), backoff=float(desc[3]),
                 dist=float(np.linalg.norm(eye - target)), ndc_edge=edge, box_frac=box_frac, T_wc_sim=T), None
 
 
-def sample_cameras(points, az0_deg, seed, k=C.K_CAMERAS, n_heldout=C.HELDOUT_SLOTS, max_tries=200, obstacles=None, geom=None, targets=None, needle=None):
+def sample_cameras(points, az0_deg, seed, k=C.K_CAMERAS, n_heldout=C.HELDOUT_SLOTS, max_tries=200, obstacles=None, geom=None, targets=None, needle=None, task=None, ball=None):
     """k fixed cameras for one episode: k - n_heldout from the training region of descriptor space (outside HELDOUT_RADIUS of every held-out point),
-    n_heldout drawn within HELDOUT_RADIUS/2 of (distinct) held-out points. Every rejected candidate is logged with its reason."""
+    n_heldout drawn within HELDOUT_RADIUS/2 of distinct held-out points. Every rejected candidate is logged with its reason.
+
+    Training slots are stratified: azimuth, elevation and fov are each split into k - n_heldout strata, every slot gets its own stratum on each axis (random permutation per
+    axis, per episode), so the spread over the episode does not depend on luck; a slot whose stratum is infeasible falls back to the whole region after C.STRATA_TRIES tries (logged).
+    No two cameras of an episode are closer than C.MIN_CAM_UNIT_DIST in the unit descriptor space or C.MIN_CAM_FOV_DEG in fov, so intrinsics and extrinsics are all distinct."""
     rng = np.random.default_rng([C.HELDOUT_SEED, int(seed)])
-    H = heldout_set(); cams, log = [], []
+    H = heldout_set(task); lo, hi = ranges_for(task)
+    n_train = k - n_heldout
+    perm = [rng.permutation(n_train) for _ in range(3)]
+    order = rng.permutation(len(H))
+    cams, log, used = [], [], set()
+
+    def distinct(u, desc):
+        for c in cams:
+            if np.linalg.norm(to_unit([c['az_rel'], c['el'], c['vfov_deg'], c['backoff']], task) - u) < C.MIN_CAM_UNIT_DIST or abs(c['vfov_deg'] - desc[2]) < C.MIN_CAM_FOV_DEG:
+                return False
+        return True
+
     for slot in range(k):
-        held = slot >= k - n_heldout
+        held = slot >= n_train
         for tr in range(max_tries):
             if held:
-                u = np.clip(H[((slot - (k - n_heldout)) + tr // 12) % len(H)] + rng.uniform(-1, 1, 4) * C.HELDOUT_RADIUS / 2, 0, 1)   # a held-out point that no admissible camera can realise for this episode is skipped (logged)
+                free = [j for j in np.roll(order, -(slot - n_train)) if j not in used]      # a held-out point that an accepted camera of this episode already uses is skipped
+                j = free[(tr // 12) % len(free)]
+                u = H[j] + rng.uniform(-1, 1, 4) * C.HELDOUT_RADIUS / 2      # inside the cube by construction of the held-out pool
             else:
                 u = rng.uniform(size=4)
+                if tr < C.STRATA_TRIES:
+                    for ax in range(3):
+                        u[ax] = (perm[ax][slot] + u[ax]) / n_train
                 if np.linalg.norm(H - u, axis=1).min() < C.HELDOUT_RADIUS:
                     continue
-                # keep training cameras mutually distinct in descriptor space
-                if any(np.linalg.norm(to_unit([c['az_rel'], c['el'], c['vfov_deg'], c['backoff']]) - u) < 0.12 for c in cams):
-                    continue
-            cam, why = make_camera(points, az0_deg, from_unit(u), obstacles, geom=geom, targets=targets, needle=needle)
+            desc = from_unit(u, task)
+            if not distinct(u, desc):
+                continue
+            cam, why = make_camera(points, az0_deg, desc, obstacles, geom=geom, targets=targets, needle=needle, ball=ball)
             if cam is not None:
-                cam['heldout'] = bool(held); cam['unit'] = u.tolist(); cams.append(cam); break
-            log.append(dict(slot=slot, tries=tr, reason=why, desc=from_unit(u).tolist()))
+                cam['heldout'] = bool(held); cam['unit'] = u.tolist(); cam['stratum_fallback'] = bool((not held) and tr >= C.STRATA_TRIES); cams.append(cam)
+                if held: used.add(int(j))
+                break
+            log.append(dict(slot=slot, tries=tr, reason=why, desc=desc.tolist()))
         else:
             raise RuntimeError(f'camera slot {slot} found no admissible viewpoint in {max_tries} tries; log={log[-3:]}')
     return cams, log

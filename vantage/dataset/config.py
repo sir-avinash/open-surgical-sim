@@ -42,7 +42,7 @@ CAUSALITY = {
 }
 # --- oracle harness options (off by default: the validated oracles run unchanged; `tasks.parse_fixes`)
 PICKPLACE_LIFT_VZ = 0.3         # vertical command during the pick-and-place lift (validated default 0.6)
-NEEDLEPICK_LIFT_CMD = 0.3       # vertical command of a FLAT-needle lift until the weld exists (validated: full speed)
+NEEDLEPICK_LIFT_CMD = 0.3       # vertical command of a FLAT-needle lift until the weld exists (validated: full speed). 0.15 was tried in a friction sweep and also stopped an IK solve on one seed, so it is not used
 GRAPE_VBD_ITERS = 16            # VBD iterations per tick (validated 8); numerical option `gp_vbd`
 GRAPE_TEAR_CATCHUP = 0.008      # scene units; option `gp_tear`
 BIPEG_OPEN_STEP = 0.005         # option `bp_slowopen`: giver jaw opening ramp step (validated .02)
@@ -53,7 +53,15 @@ NEEDLE_MIN_PX = 1.2              # minimum projected needle wire width (px) at t
 CONTRAST_MIN_RATIO = 2.0         # albedo luminance ratio (Y+0.01) object vs table; or hue difference >= CONTRAST_MIN_HUE_DEG for saturated pairs
 CONTRAST_MIN_HUE_DEG = 40.
 EXPOSURE_MIN_CARD = 0.30         # 95th percentile of the linear luminance on a diffuse reference card (albedo 0.5, floating 0.5 sim above the work centre, visible only in the probe render) in frame 0, median over the cameras that see it; section 8.6
-CONTRAST_MAX_TRIES = 8
+CONTRAST_MAX_TRIES = 8         # bound on appearance redraws (pixel contrast probe; deterministic from the seed)
+# --- pixel contrast rule (V2): measured on rendered pixels against the object's actual neighbours
+PIX_DELTA_E = 15.               # CIELAB (D65, CIE76) distance between the mean colours of the object and of a neighbour group ...
+PIX_LUM_RATIO = 1.5             # ... or ratio of (linear luminance + 0.01) of the two; a neighbour group passes with either
+PIX_MIN_OBJ_PX = 20             # an object is measured in a frame when its mask has at least this many pixels
+PIX_RING_PX = 4                 # neighbour ring width (pixels), starting 1 px outside the mask (anti-aliased edge excluded); tool pixels (id 1) are not neighbours
+PIX_GROUP_MIN_FRAC = 0.10       # a neighbour id counts when it holds at least this fraction of the ring pixels (and 10 pixels)
+PIX_PROBE_PASS = 0.95           # generation-time probe: every critical object must pass in this fraction of its visible samples (the V2 check requires 0.90)
+PIX_PROBE_FRAMES = 4            # probe frames per episode (evenly spaced)
 EXPOSURE_MAX_TRIES = 8
 # --- validation-only marker renders (`generate --markers`): every `marker_stride(T)`-th frame, enough of them for the per-camera checks of `validate-geometry`
 MARKER_STRIDE_MAX = 5           # the stride of long episodes
@@ -73,8 +81,8 @@ FRAME_DT = 0.1
 IMG = 256
 
 # --- physical randomization (per rollout; drawn from a separate RNG stream, never env.rng)
-FRICTION_SCALE = (0.7, 1.4)     # log-uniform, applied to every geom's sliding friction. The rigid tasks' contact solver multiplies the two geoms' values, so the
-                                # effective pair friction is scale**2 (0.49-1.96 for this range); apply sqrt(scale) per geom to get the nominal 0.7-1.4 effective range
+FRICTION_SCALE = (0.7, 1.4)     # log-uniform scale of the EFFECTIVE pair friction. The rigid tasks' contact solver multiplies the two geoms' values, so every geom is
+                                # scaled by sqrt(scale) and the pair friction spans the registered range (scaling every geom by the scale itself would act as scale**2)
 MASS_SCALE = (0.8, 1.25)        # uniform, mass and inertia of the manipulated objects (needle / block / pick objects); rigid tasks only
 GRAPE_STIFF_SCALE = (0.7, 1.4)  # log-uniform on k_mu = k_lambda (600) and on flap tri_ke = tri_ka (200)
 GRAPE_DAMP_SCALE = (0.5, 2.0)   # log-uniform on k_damp (1e-3) and tri_kd (1e-3)
@@ -93,10 +101,28 @@ OBJ_HUE = (0., 1.)              # pale task objects (piece / peg / tray / board)
 OBJ_SAT = (0.25, 0.8)
 # --- cameras (per camera stream; fixed within an episode)
 K_CAMERAS = 10
-CAM_AZ_REL = (-60., 60.)        # deg from the task's reference azimuth
-CAM_EL = (30., 70.)             # deg
-CAM_VFOV = (35., 60.)           # deg
-CAM_DIST_BACKOFF = (1.0, 1.3)   # multiplier on the closest distance that keeps the whole episode path inside the frame
+# Camera sampling region (descriptor: azimuth relative to the task's reference view, elevation, vertical fov, back-off). The region was chosen from the
+# offline feasibility maps of `scripts/camera_feasibility.py` (see vantage/docs/dataset.md); `CAM_RANGES_TASK` overrides single entries per task.
+CAM_RANGES = dict(az=(-90., 90.), el=(20., 75.), fov=(28., 68.), backoff=(1.0, 1.4))
+CAM_RANGES_TASK = {          # per-task windows (offline feasibility maps, vantage/docs/dataset.md): the symmetric default leaves too little admissible region for these two
+    'needlepick': dict(az=(30., 210.)),     # admissible fraction of the grid 0.94 in this window, 0.50 in the symmetric one (arm links and the RCM spheres sit on the reference side)
+    'regrasp': dict(az=(90., 270.)),        # 0.88 against 0.16: the arms occupy the half of the circle around the reference view
+    'rings': dict(el=(20., 65.)),           # 0.15 at 75 degrees elevation, 0.31 at 65 (six rings, two arms and the RCM spheres around the work area)
+    'pickplace': dict(el=(20., 65.)),       # the admissible fraction falls to 0.21 at 75 degrees elevation (eye clearance from the instrument arms)
+}
+CAM_AZ_REL, CAM_EL, CAM_VFOV, CAM_DIST_BACKOFF = (CAM_RANGES[k] for k in ('az', 'el', 'fov', 'backoff'))     # the default region
+STRATA_TRIES = 30               # training slots draw from their own azimuth / elevation / fov stratum for this many tries, then from the whole region
+MIN_CAM_UNIT_DIST = 0.12        # cameras of one episode differ by at least this in the normalised descriptor space ...
+MIN_CAM_FOV_DEG = 0.5           # ... and by at least this in vertical fov (no two cameras of an episode share intrinsics)
+RINGS_TARGET_RING = 'random'    # NeedleRings target ring: seeded choice among the six rings (known limit: the handover and end pose are the same for every target)
+# target-ring randomization (NeedleRings): every episode draws its target ring (`target_ring='random'`); the cameras frame all six rings
+TARGET_RING_MIN_DISTINCT = 4    # check T1: distinct target rings among the NeedleRings episodes of a dataset of 8 or more episodes (6 rings exist)
+BALL_CLEAR = 0.05               # sim units (10 mm real): the eye->ball line keeps this far from every sampled arm-chain point (occlusion proxy)
+BALL_GEOM_MIN = 0.90            # fraction of sampled frames in which the ball is in frame and not occluded by the chain proxy (camera acceptance)
+BALL_VISIBLE_MIN = 0.85         # check V3 (rendered pixels): fraction of marker-pass frames with the ball visible (below), in every camera
+BALL_RADIUS_SIM = 0.015         # the rendered target ball (sphere.urdf radius 0.003 x scale 5)
+BALL_PIX_FRAC = 0.5             # a frame counts when the ball's mask has at least this fraction of its projected disc area (and BALL_MIN_PX pixels)
+BALL_MIN_PX = 8
 FIT_MARGIN = 0.12               # NDC margin (fraction of half frame) kept free at the closest distance
 CAM_BACKOFF_MAX = 2.4           # back-off may be extended beyond CAM_DIST_BACKOFF only to clear the robot links
 CAM_ROBOT_CLEARANCE = 0.5       # sim units (100 mm real): the camera eye keeps this far from every sampled point of the PSM kinematic chains on all frames
@@ -117,7 +143,7 @@ THRESHOLDS = dict(
     # 2 cross-view
     xview_world_tol=0.0, xview_success_equal=True, triangulation_median_mm=3.0,
     # 3 coverage
-    tool_in_frame_frac=0.95, box_frac_min=MIN_BOX_FRAC, az_spread_deg_min=60., el_spread_deg_min=20., fov_spread_deg_min=10.,
+    tool_in_frame_frac=0.95, box_frac_min=MIN_BOX_FRAC, az_spread_deg_min=120., el_spread_deg_min=30., fov_spread_deg_min=25.,
     # 4 randomization
     rand_range_tol=1e-9, rand_axis_coverage_min=0.6, determinism_pos_tol_mm=5.0, determinism_action_equal_frac=0.9,
     # 5 oracle success

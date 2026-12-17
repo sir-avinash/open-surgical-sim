@@ -23,13 +23,30 @@ class Descriptors(unittest.TestCase):
         a, b = CM.heldout_set(), CM.heldout_set()
         self.assertTrue(np.array_equal(a, b))
         self.assertEqual(a.shape, (C.HELDOUT_N, 4))
-        self.assertTrue(((a >= 0) & (a <= 1)).all())
+        m = C.HELDOUT_RADIUS / 2
+        self.assertTrue(((a >= m) & (a <= 1 - m)).all())          # inset: the jitter of a held-out camera never needs clipping
         d = np.linalg.norm(a[:, None] - a[None], axis=-1) + np.eye(len(a)) * 9
         self.assertGreater(d.min(), C.HELDOUT_RADIUS)       # farthest-point selection keeps them apart
 
     def test_ranges_match_the_documented_ones(self):
-        self.assertEqual((C.CAM_AZ_REL, C.CAM_EL, C.CAM_VFOV), ((-60., 60.), (30., 70.), (35., 60.)))
+        self.assertEqual((C.CAM_AZ_REL, C.CAM_EL, C.CAM_VFOV), ((-90., 90.), (20., 75.), (28., 68.)))
         self.assertEqual((C.K_CAMERAS, C.HELDOUT_SLOTS, C.IMG), (10, 2, 256))
+
+
+class TaskRanges(unittest.TestCase):
+    def test_task_windows_override_only_the_named_axes(self):
+        lo, hi = CM.ranges_for('regrasp')
+        self.assertEqual((lo[0], hi[0]), (90., 270.))
+        self.assertEqual((lo[1], hi[1], lo[2], hi[2]), (C.CAM_EL[0], C.CAM_EL[1], C.CAM_VFOV[0], C.CAM_VFOV[1]))
+        self.assertEqual(tuple(CM.ranges_for('peg')[0][:3]), (C.CAM_AZ_REL[0], C.CAM_EL[0], C.CAM_VFOV[0]))
+        self.assertTrue(np.allclose(CM.from_unit(CM.to_unit([120., 40., 45., 1.1], 'regrasp'), 'regrasp'), [120., 40., 45., 1.1]))
+
+    def test_every_task_window_is_at_least_as_wide_as_the_registered_spread(self):
+        for t in C.TASKS:
+            lo, hi = CM.ranges_for(t)
+            self.assertGreaterEqual(hi[0] - lo[0], C.THRESHOLDS['az_spread_deg_min'] + 30)
+            self.assertGreaterEqual(hi[1] - lo[1], C.THRESHOLDS['el_spread_deg_min'] + 10)
+            self.assertGreaterEqual(hi[2] - lo[2], C.THRESHOLDS['fov_spread_deg_min'] + 10)
 
 
 class Geometry(unittest.TestCase):
@@ -69,7 +86,7 @@ class CameraAcceptance(unittest.TestCase):
 
     def test_accepted_camera_keeps_every_point_inside_the_frame(self):
         for az in (-50., 0., 55.):
-            cam, why = CM.make_camera(self.pts, 10., CM.from_unit([(az + 60) / 120, .5, .4, .2]))
+            cam, why = CM.make_camera(self.pts, 10., CM.from_unit([(az + 90) / 180, .5, .4, .2]))
             self.assertIsNone(why)
             uv, z = CM.project_cv(self.pts, cam['eye'], cam['R_wc'], cam['f_px'])
             self.assertTrue((z > 0).all())
@@ -145,3 +162,73 @@ class Sampling(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Distinctness(unittest.TestCase):
+    """Regression for check F4: two held-out cameras of one episode shared the clamped vertical fov (identical intrinsics) because the jittered held-out
+    descriptor was clipped to the cube, which put both on the lower fov bound."""
+
+    def test_no_two_cameras_of_an_episode_share_intrinsics_or_pose(self):
+        pts = episode_points(np.random.default_rng(8))
+        for seed in range(3000, 3030):
+            cams, _ = CM.sample_cameras(pts, 0., seed=seed, k=10)
+            fov = np.array([c['vfov_deg'] for c in cams])
+            d = np.abs(fov[:, None] - fov[None]) + np.eye(len(fov)) * 99
+            self.assertGreaterEqual(float(d.min()), C.MIN_CAM_FOV_DEG, seed)
+            f = [CM.labels_for(c)[0][0, 0] for c in cams]
+            self.assertEqual(len(set(f)), len(f))
+            eyes = np.array([c['eye'] for c in cams])
+            self.assertGreater(float((np.linalg.norm(eyes[:, None] - eyes[None], axis=-1) + np.eye(len(eyes)) * 9).min()), 1e-3)
+            for c in cams:
+                u = np.array(c['unit']); self.assertTrue(((u > 0) & (u < 1)).all())     # nothing sits exactly on the region boundary
+
+    def test_heldout_points_of_every_task_are_distinct_and_deterministic(self):
+        for t in C.TASKS:
+            a, b = CM.heldout_set(t), CM.heldout_set(t)
+            self.assertTrue(np.array_equal(a, b))
+        self.assertFalse(np.array_equal(CM.heldout_set('peg'), CM.heldout_set('rings')))
+
+
+    def test_the_two_heldout_cameras_come_from_distinct_heldout_points(self):
+        """The second cause of the F4 collision: after twelve failed tries a slot moved on to the next held-out point, which could be the one the other slot had taken."""
+        pts = episode_points(np.random.default_rng(10))
+        H = CM.heldout_set('peg')
+        for seed in range(3000, 3040):
+            cams, _ = CM.sample_cameras(pts, 0., seed=seed, k=10, task='peg')
+            held = [np.array(c['unit']) for c in cams if c['heldout']]
+            nearest = [int(np.argmin(np.linalg.norm(H - u, axis=1))) for u in held]
+            self.assertEqual(len(set(nearest)), 2, seed)
+
+
+class SpreadOfAnEpisode(unittest.TestCase):
+    def test_stratified_training_cameras_reach_the_registered_spread_in_free_space(self):
+        pts = episode_points(np.random.default_rng(9))
+        th = C.THRESHOLDS
+        for seed in range(3000, 3020):
+            cams, _ = CM.sample_cameras(pts, 0., seed=seed, k=10)
+            d = np.stack([CM.descriptor_row(c, 0.) for c in cams])
+            self.assertGreaterEqual(np.ptp(d[:, 4]), th['az_spread_deg_min'], seed)
+            self.assertGreaterEqual(np.ptp(d[:, 1]), th['el_spread_deg_min'], seed)
+            self.assertGreaterEqual(np.ptp(d[:, 3]), th['fov_spread_deg_min'], seed)
+            self.assertGreater(np.ptp(d[:, 2]), 0.)
+
+
+class TargetBall(unittest.TestCase):
+    def test_ball_in_frame_and_occluded_by_a_chain_point_on_the_line(self):
+        eye = np.array([0., -3., 0.]); ball = np.array([0., 0., 0.])
+        R = CM.look_at_cv(eye, ball)
+        clear = [np.array([[1., 1., 1.]])] * 4
+        self.assertEqual(CM.ball_visible_fraction(eye, R, 300., ball, clear), 1.0)
+        blocked = [np.array([[0., -1.5, 0.01]])] * 2 + clear[:2]            # on the segment in half of the frames
+        self.assertAlmostEqual(CM.ball_visible_fraction(eye, R, 300., ball, blocked), 0.5)
+        self.assertEqual(CM.ball_visible_fraction(eye, R, 300., np.array([5., 0., 0.]), clear), 0.0)      # outside the image
+
+    def test_camera_with_an_occluded_ball_is_rejected(self):
+        pts = episode_points(np.random.default_rng(2))
+        centre = pts.mean(0)
+        cam, why = CM.make_camera(pts, 0., CM.from_unit([.5, .5, .4, .2]))
+        line = [np.array([(cam['eye'] + centre) / 2])] * 5                    # a chain point on the eye-ball line in every frame
+        bad, why = CM.make_camera(pts, 0., CM.from_unit([.5, .5, .4, .2]), ball=(centre, line))
+        self.assertIsNone(bad); self.assertIn('target ball', why)
+        ok, _ = CM.make_camera(pts, 0., CM.from_unit([.5, .5, .4, .2]), ball=(centre, [np.array([[50., 50., 50.]])] * 5))
+        self.assertIsNotNone(ok); self.assertEqual(ok['ball_frac'], 1.0)
