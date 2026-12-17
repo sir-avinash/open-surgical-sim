@@ -52,6 +52,7 @@ drawn from the held-out viewpoint region. Labels at the left give the strict suc
 | `noise_joint_offset`, `noise_joint_jitter`, `noise_cam_offset`, `noise_cam_jitter` | per episode / per frame | stored draws (degrees): offsets uniform in +-0.5, jitter normal with std 0.175 truncated at 0.35 |
 | `cam_intrinsics`, `cam_world_from_cam`, `cam_descriptor`, `cam_heldout` | (E, K, ...) | per-episode fixed cameras; descriptor = `[azimuth deg, elevation deg, distance mm, vfov deg, azimuth relative to the task's reference view, held-out flag]` |
 | `ep_task_id`, `ep_seed`, `ep_scale`, `ep_split` | (E,) | registry index, environment seed, sim/real length scale, 0 train / 1 val / 2 test |
+| `ep_target_ring` | (E,) int16 | NeedleRings target ring id (7 to 12), -1 for the other tasks |
 | `ep_success_strict`, `ep_success_first_t` | (E,) | strict success (below) and the first frame at which the task predicate held (-1 never) |
 | `ep_causality_flag`, `ep_oracle` | (E,) bytes | what holds the objects (never empty) and the oracle class |
 | `ep_rand_json`, `ep_meta_json` | (E,) variable-length utf-8 | the realised randomization draw; timing, strict-meter numbers, failure causes |
@@ -71,21 +72,54 @@ its meaning. All numbers are in `vantage/dataset/config.py`.
 
 | factor | range |
 | --- | --- |
-| sliding-friction scale, all geoms (rigid tasks) | log-uniform 0.7 to 1.4 |
+| effective sliding-friction scale of every contact pair (rigid tasks) | log-uniform 0.7 to 1.4 (each geom is scaled by the square root: the contact solver multiplies the two geoms' values) |
 | mass and inertia scale of the manipulated objects (not the rings needle) | uniform 0.8 to 1.25 |
 | grape stiffness scale / damping scale | log-uniform 0.7 to 1.4 / 0.5 to 2 |
 | tool start | two physically executed pre-roll actions, each axis uniform in +-0.4 action units (up to 8 mm real in total) |
 | key light | azimuth 0-360, elevation 35-80 degrees, power x0.6-1.6, colour temperature 3500-7500 K; ambient dome x0.5-1.5 per wave |
 | table surface and texture | black, gray, teal or navy with seeded jitter; none / checker / noise texture |
 | pale objects | random hue and saturation with luminance kept; tools stay dark steel |
-| cameras | azimuth +-60 degrees around the task's reference view, elevation 30-70, vertical fov 35-60, back-off 1.0-1.3 x the closest distance that keeps the whole episode in frame |
+| target ring (NeedleRings) | `target_ring='random'`: seeded choice among the six rings, logged per episode (`ep_target_ring`, `ep_meta_json`); the handover and the end pose of the oracle are the same for every target ring (known limit), only the needle's passage differs |
+| cameras | per task a region of the descriptor (azimuth relative to the task's reference view, elevation, vertical fov, back-off): azimuth +-90 degrees (needlepick 30 to 210, regrasp 90 to 270), elevation 20 to 75 (pickplace and rings 20 to 65), fov 28 to 68, back-off 1.0 to 1.4 times the closest distance that keeps the whole episode in frame, extended where an arm is in the way |
 
 Camera rules: the eye keeps 100 mm from the PSM links and 30 mm from any other shape; the view segment keeps 6 mm from non-arm shapes;
-the tracked-point box covers at least 4% of the image; needle wires must project to at least 1.2 px; recoloured objects must contrast with the
-table (luminance ratio 2 or hue difference 40 degrees); the key light is redrawn until a reference card is exposed. Six held-out viewpoint
-descriptors are chosen by farthest-point selection before any generation; the last two camera slots of every episode are drawn near them
-(`cam_heldout`). Friction note: the rigid tasks' contact solver multiplies the two geoms' friction, so the effective pair friction is the
-square of the scale (0.49 to 1.96); apply `sqrt(scale)` per geom to get 0.7 to 1.4.
+the tracked-point box covers at least 4% of the image; needle wires must project to at least 1.2 px; every camera of an episode differs from the others by at least 0.5 degrees of
+fov and 0.12 in the normalised descriptor, so no two cameras share intrinsics or extrinsics. The eight training cameras of an episode are stratified: azimuth, elevation and fov are each
+split into eight strata and every camera takes one stratum per axis, so the spread of an episode does not depend on luck (a stratum that no admissible camera can realise is redrawn
+from the whole region after 30 tries and logged as `stratum_fallback`). Six held-out viewpoint descriptors per task are chosen by farthest-point selection in the task's
+region before any generation, inside the region inset by half the held-out radius so that no jitter needs clipping; the last two camera slots of every episode are drawn near two
+distinct ones (`cam_heldout`). For NeedleRings every camera must also keep the red target ball in frame and clear of the arm chains in 90% of the sampled frames, and the framing covers all six rings
+(padding only the target ring would let the viewpoint reveal it).
+
+Appearance rules: the key light is redrawn until a reference card is exposed. Object contrast is judged on rendered pixels (below), not on albedo.
+
+**Contrast rule (V2).** A probe render with instance ids measures, for every critical object (everything but the static scene, the tools and the table or board), the CIELAB distance (CIE76, D65) between
+its mean colour and that of each neighbour id in a 4 px ring around its mask (one pixel gap, tool pixels excluded). A neighbour group passes with a distance of at least 15 or a ratio of
+(linear luminance + 0.01) of at least 1.5. A clone is accepted when every critical object passes in 95% of its measurable samples (mask of at least 20 px) over four probe frames and all ten cameras; otherwise the table surface and the
+recoloured roles are redrawn (deterministic from the seed, at most eight redraws) and the clone is rebuilt. The check V2 applies the same measure to the marker pass and requires 90%.
+The truncated distribution is reported by `validate-rules` (redraw counts per episode).
+
+**Friction.** The solver's contact friction is the product of the two geoms' sliding friction, capped at 10. Scaling every geom by `s` therefore acts as `s^2`; the generator scales every geom by `sqrt(s)`, and
+R1 compares the squared geom ratio with the drawn scale.
+
+## Registered criteria (second dataset round)
+
+The criteria below were written down before the data they judge were generated and are not changed afterwards; a deviation is reported next to its result.
+
+| check | criterion |
+| --- | --- |
+| C1 viewpoint spread, per task over its cameras of all episodes | azimuth >= 120, elevation >= 30, vertical fov >= 25 degrees (distance spread is reported, not judged) |
+| C2, G3, L2, P1, R1, R3, R4 | as in `config.THRESHOLDS`; R1 compares the squared geom friction ratio with the drawn scale |
+| R2 coverage of each randomization range >= 0.6 | judged on the full dataset only (two draws cannot cover a range) |
+| S1 strict oracle success >= 0.90 per task | per task over 12 seeds; Wilson 95% intervals reported; failed episodes stay in the data, flagged |
+| V2 pixel contrast | every critical object in >= 0.90 of its visible marker-pass samples (rule above); generation accepts a clone at 0.95 over four probe frames |
+| V3 target ball (NeedleRings) | the red ball is visible in >= 0.85 of the marker-pass frames of every camera (mask >= max(8 px, 0.5 x its projected disc)); a probe render replaces cameras that lose it |
+| T1 target ring | at least four distinct rings among the NeedleRings episodes of a dataset of eight or more episodes |
+| F4 | no two views of a group share intrinsics or extrinsics (unchanged) |
+| F5 | registered form (peak worker RSS < 1.5 GiB) with the amended overhead criterion reported next to it (unchanged) |
+| G1 | median <= 1.0 px and 95th percentile <= 2.5 px per camera with >= 5 unoccluded marker matches (unchanged) |
+
+Thin objects (needle wires, whose mask keeps less than a quarter of its pixels after a one-pixel erosion) are judged by the half of their pixels farthest from the neighbour colour, because the anti-aliased mean of a wire understates its contrast.
 
 ## Generate
 
