@@ -183,6 +183,30 @@ def sample_cameras(points, az0_deg, seed, k=C.K_CAMERAS, n_heldout=C.HELDOUT_SLO
     return cams, log
 
 
+def resample_camera(points, az0_deg, seed, cams, slot, rnd, task=None, max_tries=300, **geometry):
+    """A replacement for camera `slot` of an episode whose rendered view lost the target ball: a fresh descriptor from the same region (a held-out slot is redrawn around its own
+    held-out point), outside the held-out radius for a training slot, distinct from the other cameras, accepted by `make_camera` with the same geometry rules. Deterministic from
+    (seed, round, slot). Returns the camera dict (with heldout / unit / stratum_fallback set) or None."""
+    rng = np.random.default_rng([C.HELDOUT_SEED, int(seed), 7000 + int(rnd), int(slot)])
+    H = heldout_set(task); held = bool(cams[slot]['heldout']); others = [c for i, c in enumerate(cams) if i != slot]
+    j0 = int(np.argmin(np.linalg.norm(H - np.asarray(cams[slot]['unit']), axis=1))) if held else None
+    for tr in range(max_tries):
+        if held:
+            u = H[j0] + rng.uniform(-1, 1, 4) * C.HELDOUT_RADIUS / 2
+        else:
+            u = rng.uniform(size=4)
+            if np.linalg.norm(H - u, axis=1).min() < C.HELDOUT_RADIUS:
+                continue
+        desc = from_unit(u, task)
+        if any(np.linalg.norm(to_unit([c['az_rel'], c['el'], c['vfov_deg'], c['backoff']], task) - u) < C.MIN_CAM_UNIT_DIST or abs(c['vfov_deg'] - desc[2]) < C.MIN_CAM_FOV_DEG for c in others):
+            continue
+        cam, why = make_camera(points, az0_deg, desc, **geometry)
+        if cam is not None:
+            cam['heldout'] = held; cam['unit'] = u.tolist(); cam['stratum_fallback'] = False; cam['resampled_round'] = int(rnd)
+            return cam
+    return None
+
+
 def descriptor_row(cam, az0_deg):
     d = cam['eye'] - cam['target']
     az_abs = np.degrees(np.arctan2(d[1], d[0])); el = np.degrees(np.arcsin(d[2] / np.linalg.norm(d)))

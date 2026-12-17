@@ -232,3 +232,19 @@ class TargetBall(unittest.TestCase):
         self.assertIsNone(bad); self.assertIn('target ball', why)
         ok, _ = CM.make_camera(pts, 0., CM.from_unit([.5, .5, .4, .2]), ball=(centre, [np.array([[50., 50., 50.]])] * 5))
         self.assertIsNotNone(ok); self.assertEqual(ok['ball_frac'], 1.0)
+
+
+class Resample(unittest.TestCase):
+    def test_a_replacement_stays_in_its_region_is_distinct_and_deterministic(self):
+        pts = episode_points(np.random.default_rng(11))
+        cams, _ = CM.sample_cameras(pts, 0., seed=3001, k=10, task='peg')
+        H = CM.heldout_set('peg')
+        for slot in (2, 9):
+            a = CM.resample_camera(pts, 0., 3001, cams, slot, 1, task='peg'); b = CM.resample_camera(pts, 0., 3001, cams, slot, 1, task='peg')
+            self.assertIsNotNone(a); self.assertTrue(np.allclose(a['eye'], b['eye']))
+            self.assertEqual(a['heldout'], cams[slot]['heldout'])
+            others = [c for i, c in enumerate(cams) if i != slot]
+            self.assertGreater(min(abs(c['vfov_deg'] - a['vfov_deg']) for c in others), C.MIN_CAM_FOV_DEG)
+            u = np.array(a['unit']); dist = np.linalg.norm(H - u, axis=1).min()
+            (self.assertLessEqual if a['heldout'] else self.assertGreaterEqual)(dist, C.HELDOUT_RADIUS if not a['heldout'] else C.HELDOUT_RADIUS / 2 * 2.1)
+        self.assertFalse(np.allclose(CM.resample_camera(pts, 0., 3001, cams, 2, 1, task='peg')['eye'], CM.resample_camera(pts, 0., 3001, cams, 2, 2, task='peg')['eye']))

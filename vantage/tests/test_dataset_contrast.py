@@ -72,6 +72,42 @@ class Neighbours(unittest.TestCase):
         self.assertEqual((C.PIX_DELTA_E, C.PIX_LUM_RATIO, C.PIX_MIN_OBJ_PX, C.PIX_PROBE_PASS), (15., 1.5, 20, .95))
 
 
+class ThinObjects(unittest.TestCase):
+    def test_a_blended_wire_is_judged_by_its_core_pixels(self):
+        """A needle 1 to 2 px wide has no interior: its anti-aliased mask averages with the background, so the mean understates its contrast."""
+        rgb = np.zeros((64, 64, 3), np.uint8); seg = np.zeros((64, 64), np.int16)
+        rgb[:] = (np.array([.3, .3, .3]) * 255).astype(np.uint8)
+        rgb[10:50, 30] = (np.array([.9, .9, .9]) * 255).astype(np.uint8); rgb[10:50, 31] = (np.array([.35, .35, .35]) * 255).astype(np.uint8)     # one core column, one blended column
+        seg[10:50, 30:32] = 5
+        res = CT.object_contrast(rgb, seg, 5)
+        self.assertTrue(res['ok'])                                                       # the core column (0.9 against 0.3) passes; the mean of both columns (0.62) would give ratio < 1.5
+        thick = rgb.copy(); thick[10:50, 30:36] = (np.array([.35, .35, .35]) * 255).astype(np.uint8); seg2 = np.zeros_like(seg); seg2[10:50, 30:36] = 5
+        self.assertFalse(CT.object_contrast(thick, seg2, 5)['ok'])                        # a thick object keeps the plain mean: a low-contrast bar still fails
+
+
+class EnforceBall(unittest.TestCase):
+    def test_replaces_the_cameras_that_lost_the_ball_and_stops_after_the_rounds(self):
+        from types import SimpleNamespace
+        from vantage.dataset import render as RD
+        h = RD.Hub.__new__(RD.Hub); calls = []
+        c = SimpleNamespace(cams=[dict(i=i) for i in range(4)])
+        state = {'bad': {1: 3, 3: 1}}              # camera -> number of probes it still fails
+        def probe(c_, nframes=3):
+            fr = []
+            for k in range(4):
+                n = state['bad'].get(k, 0)
+                fr.append(0.0 if n > 0 else 1.0)
+                if n > 0 and any(x[0] == k for x in calls): state['bad'][k] -= 1
+            return np.array(fr)
+        h.ball_probe = probe; h.set_camera = lambda c_, k, cam: (calls.append((k, cam['round'])), c_.cams.__setitem__(k, cam))
+        rec = h.enforce_ball(c, lambda k, rnd: dict(round=rnd, i=k), log=lambda m: None, rounds=6)
+        self.assertEqual(rec[0]['bad'], [1, 3]); self.assertEqual([x[0] for x in calls][:2], [1, 3])
+        self.assertEqual(rec[len(rec) - 1]['bad'], [])
+        state['bad'] = {2: 99}; calls.clear()
+        rec = h.enforce_ball(c, lambda k, rnd: None, log=lambda m: None, rounds=2)
+        self.assertEqual(len(rec), 3); self.assertEqual(rec[2]['bad'], [2]); self.assertEqual(calls, [])         # bounded; no replacement found -> nothing changed
+
+
 class EnforceLoop(unittest.TestCase):
     """Hub.enforce_contrast without a renderer: the probe is stubbed, the loop must be bounded, deterministic and stop at the first accepted attempt."""
 

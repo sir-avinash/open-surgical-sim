@@ -45,6 +45,12 @@ def _dilate(mask, n):
     return cv2.dilate(mask.astype(np.uint8), k).astype(bool)
 
 
+def _erode(mask, n=1):
+    import cv2
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * n + 1, 2 * n + 1))
+    return cv2.erode(mask.astype(np.uint8), k).astype(bool)
+
+
 def object_contrast(rgb_u8, seg, oid, tool_ids=(1,), neighbour_ids=None):          # tool_ids: instrument ids, never neighbours
     """Contrast sample of object `oid` in one frame: None when the object (or its ring) is not measurable, else
     dict(ok, worst_delta_e, worst_ratio, groups={neighbour id: (delta_e, ratio, ok)}, obj_px).
@@ -62,12 +68,17 @@ def object_contrast(rgb_u8, seg, oid, tool_ids=(1,), neighbour_ids=None):       
         return None
     rgb = np.asarray(rgb_u8)[..., :3].astype(float) / 255.
     obj = rgb[m].mean(0)
+    thin = int(_erode(m).sum()) < C.PIX_THIN_CORE_FRAC * n          # a wire 1 to 3 px wide has no interior: every pixel blends with the background
     ids, counts = np.unique(seg[ring], return_counts=True)
     groups, ok = {}, True
     for i, c in zip(ids, counts):
         if c < 10 or c < C.PIX_GROUP_MIN_FRAC * ring.sum():
             continue
-        g_ok, de, r = pair_ok(obj, rgb[ring & (seg == i)].mean(0))
+        nb = rgb[ring & (seg == i)].mean(0)
+        if thin:        # core pixels: the half of the mask farthest (CIELAB) from this neighbour's colour; the mean of a blended wire understates its contrast
+            d = np.linalg.norm(rgb_to_lab(rgb[m]) - rgb_to_lab(nb), axis=1)
+            obj = rgb[m][d >= np.median(d)].mean(0)
+        g_ok, de, r = pair_ok(obj, nb)
         groups[int(i)] = (round(de, 2), round(r, 3), g_ok); ok &= g_ok
     if not groups:
         return None

@@ -409,6 +409,52 @@ class Hub:
             c.attempts[-1]['contrast_probe'] = rec[c.idx]['attempts'][-1] if rec[c.idx]['attempts'] else None
         return clones, rec
 
+    # ---------------------------------------------------------------- target ball (NeedleRings): rendered visibility per camera
+    def ball_probe(self, c, nframes=3):
+        """Per camera, the fraction of probe frames in which the red target ball is visible in the rendered instance ids: mask >= max(BALL_MIN_PX, BALL_PIX_FRAC x projected disc area)."""
+        import omni.replicator.core as rep
+        self.attach_seg(c)
+        T = len(c.ro.snap); ball = np.asarray(c.ro.te.goal, float)
+        vis = np.zeros((len(c.cams), nframes))
+        for j in range(nframes):
+            self.sync(c, int(round(j * (T - 1) / max(nframes - 1, 1))))
+            rep.orchestrator.step(rt_subframes=4, delta_time=0., pause_timeline=False)
+            rep.orchestrator.step(rt_subframes=4, delta_time=0., pause_timeline=False)
+            for k, an in enumerate(c.ann):
+                seg = seg_to_source_ids(c, an['seg'].get_data())
+                uv, z = CM.project_cv(ball[None], c.cams[k]['eye'], c.cams[k]['R_wc'], c.cams[k]['f_px'])
+                expected = np.pi * (c.cams[k]['f_px'] * C.BALL_RADIUS_SIM / max(float(z[0]), 1e-6)) ** 2
+                vis[k, j] = float(int((seg == C.RINGS_BALL_ID).sum()) >= max(C.BALL_MIN_PX, C.BALL_PIX_FRAC * expected))
+        self.detach_seg(c)
+        return vis.mean(1)
+
+    def set_camera(self, c, k, cam):
+        """Replace camera k of a clone in place (same render product, new pose and focal length)."""
+        from pxr import UsdGeom, Gf
+        prim = self.stage.GetPrimAtPath(c.cam_paths[k]); cp = UsdGeom.Camera(prim)
+        cp.GetFocalLengthAttr().Set(APERTURE / (2 * np.tan(np.radians(cam['vfov_deg']) / 2)))
+        R = cam['R_wc']; usd = np.eye(4); usd[:3, 0] = R[:, 0]; usd[:3, 1] = -R[:, 1]; usd[:3, 2] = -R[:, 2]; usd[:3, 3] = cam['eye']
+        UsdGeom.Xformable(prim).GetOrderedXformOps()[0].Set(Gf.Matrix4d(usd.T.tolist()))
+        c.cams[k] = cam
+
+    def enforce_ball(self, c, resample, log=print, rounds=6):
+        """Rejection rule for the target ball: cameras whose rendered view shows the ball in fewer than C.BALL_VISIBLE_MIN of the probe frames are replaced by `resample(slot, round)`
+        (a camera dict or None) and probed again, at most `rounds` times. Returns {round: [(slot, visible fraction before, replaced)]}."""
+        rec = {}
+        for rnd in range(rounds + 1):
+            frac = self.ball_probe(c)
+            bad = [k for k in range(len(c.cams)) if frac[k] < C.BALL_VISIBLE_MIN]
+            rec[rnd] = dict(fractions=[float(f) for f in frac], bad=bad)
+            log(f'  ball probe {rnd}: cameras below {C.BALL_VISIBLE_MIN}: {bad}')
+            if not bad or rnd == rounds:
+                break
+            for k in bad:
+                new = resample(k, rnd + 1)
+                rec[rnd].setdefault('replaced', {})[k] = new is not None
+                if new is not None:
+                    self.set_camera(c, k, new)
+        return rec
+
     # ---------------------------------------------------------------- exposure rule 
     CARD_ALBEDO = 0.5
     CARD_R = 0.15

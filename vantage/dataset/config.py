@@ -59,6 +59,7 @@ PIX_DELTA_E = 15.               # CIELAB (D65, CIE76) distance between the mean 
 PIX_LUM_RATIO = 1.5             # ... or ratio of (linear luminance + 0.01) of the two; a neighbour group passes with either
 PIX_MIN_OBJ_PX = 20             # an object is measured in a frame when its mask has at least this many pixels
 PIX_RING_PX = 4                 # neighbour ring width (pixels), starting 1 px outside the mask (anti-aliased edge excluded); tool pixels (id 1) are not neighbours
+PIX_THIN_CORE_FRAC = 0.25       # an object whose mask keeps less than this fraction of its pixels after a 1 px erosion is a wire (the needle): its colour is that of its core pixels
 PIX_GROUP_MIN_FRAC = 0.10       # a neighbour id counts when it holds at least this fraction of the ring pixels (and 10 pixels)
 PIX_PROBE_PASS = 0.95           # generation-time probe: every critical object must pass in this fraction of its visible samples (the V2 check requires 0.90)
 PIX_PROBE_FRAMES = 4            # probe frames per episode (evenly spaced)

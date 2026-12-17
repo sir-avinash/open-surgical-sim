@@ -133,6 +133,11 @@ def main():
         for c in clones:
             timing[c.task]['contrast_attempts'] = len(crec[c.idx]['attempts']); timing[c.task]['contrast_accepted'] = crec[c.idx]['accepted']
         print(f'contrast rule {time.time() - t0:.0f}s', flush=True)
+        for c in clones:
+            if c.task == 'rings':        # the red target ball must stay visible in every rendered camera: replace the cameras that lose it (ring walls, tray, arms)
+                ro_ = c.ro
+                geomkw = dict(obstacles=ro_.obstacles, geom=ro_.geom, targets=ro_.view_targets, needle=ro_.needle_T, ball=ro_.ball)
+                timing[c.task]['ball_probe'] = hub.enforce_ball(c, lambda k, rnd, ro_=ro_, c=c, geomkw=geomkw: CM.resample_camera(ro_.points_flat, ro_.az0, ro_.seed, c.cams, k, rnd, task=c.task, **geomkw), log=lambda m: print(m, flush=True))
     t0 = time.time()
     out = hub.render(clones, rt_subframes=a.rt, progress=lambda t, T: print(f'  render frame {t}/{T}', flush=True) if t % 100 == 0 else None)
     render_s = time.time() - t0
