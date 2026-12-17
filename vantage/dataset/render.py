@@ -127,6 +127,27 @@ def _lum(rgb):
     return float(np.asarray(rgb, float) @ np.array([.2126, .7152, .0722]))       # albedo is linear in UsdPreviewSurface
 
 
+def srgb_to_linear(c):
+    c = np.asarray(c, float)
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+def card_p95(rgb_u8, u, v, rpx, min_pixels=30):
+    """95th percentile of the linear luminance on the reference card's disc (centre (u, v) px, radius 0.8 * rpx) of an 8-bit sRGB image; None when the
+    card is too small or not in the frame (fewer than `min_pixels` pixels)."""
+    yy, xx = np.mgrid[0:rgb_u8.shape[0], 0:rgb_u8.shape[1]]
+    disc = (xx + .5 - u) ** 2 + (yy + .5 - v) ** 2 <= (0.8 * rpx) ** 2
+    if disc.sum() < min_pixels:
+        return None
+    im = np.asarray(rgb_u8)[..., :3].astype(float) / 255.
+    return float(np.percentile(srgb_to_linear(im[disc]) @ np.array([.2126, .7152, .0722]), 95))
+
+
+def exposure_needs_redraw(measured, minimum=None):
+    """The exposure rule: a clone whose card p95 is below `minimum` (default EXPOSURE_MIN_CARD) gets a new key light; a clone that saw no card (inf) passes."""
+    return not (measured >= (C.EXPOSURE_MIN_CARD if minimum is None else minimum))
+
+
 def contrast_ok(table_rgb, obj_rgb):
     """Appearance rule: albedo luminance ratio (Y+0.01) >= CONTRAST_MIN_RATIO, or hue difference >= CONTRAST_MIN_HUE_DEG when both colours are saturated (>= 0.2)."""
     import colorsys
@@ -327,13 +348,9 @@ class Hub:
                 rpx = cam['f_px'] * self.CARD_R / z if z > 0 else 0.
                 if z <= 0.1 or rpx < 3.:
                     continue
-                yy, xx = np.mgrid[0:C.IMG, 0:C.IMG]
-                disc = (xx + .5 - u) ** 2 + (yy + .5 - v) ** 2 <= (0.8 * rpx) ** 2
-                if disc.sum() < 30:
-                    continue
-                im = np.asarray(c.ann[k]['rgb'].get_data())[..., :3].astype(float) / 255.
-                lin = np.where(im[disc] <= .04045, im[disc] / 12.92, ((im[disc] + .055) / 1.055) ** 2.4) @ np.array([.2126, .7152, .0722])
-                vals.append(float(np.percentile(lin, 95)))
+                p95 = card_p95(np.asarray(c.ann[k]['rgb'].get_data()), u, v, rpx)
+                if p95 is not None:
+                    vals.append(p95)
             out[c.idx] = float(np.median(vals)) if vals else float('inf')
             UsdGeom.Imageable(self.stage.GetPrimAtPath(f'{c.root}/ExposureCard')).MakeInvisible()
         return out
@@ -358,7 +375,7 @@ class Hub:
             todo = []
             for c in clones:
                 rec[c.idx]['measured'].append(m[c.idx])
-                if m[c.idx] >= C.EXPOSURE_MIN_CARD:
+                if not exposure_needs_redraw(m[c.idx]):
                     rec[c.idx]['passed'] = True
                 else:
                     todo.append(c)
