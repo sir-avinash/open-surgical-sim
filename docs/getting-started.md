@@ -34,7 +34,8 @@ python -m scripts.fetch_surrol_assets  # download the pinned SurRoL task assets 
 
 The launcher `scripts/run_surrol.sh` sets `PXR_WORK_THREAD_LIMIT=1` and `OPENBLAS_NUM_THREADS=1` and preloads the NCCL library of the Python
 environment (importing Torch next to Isaac Sim otherwise fails with an unresolved `ncclDevCommDestroy`). Scripts that do not use Isaac or
-Torch also run directly with `python -m`.
+Torch also run directly with `python -m`. If `import torch` still fails with an NCCL symbol error when you call the environment's Python directly,
+run with `PYTHONNOUSERSITE=1`: packages in the per-user site directory can shadow the environment's CUDA wheels.
 
 ## First run
 

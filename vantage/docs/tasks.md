@@ -77,7 +77,8 @@ built directly, for example `NeedleRingsRegraspV3(seed, target_ring='random')` f
 
 Recorders start a headless Isaac Sim, run the oracle twice (first without rendering, to fit one fixed camera around the whole episode, then
 with rendering) and write an MP4 at one frame per control step. They need a GPU; export `OMNI_KIT_ACCEPT_EULA=YES` after accepting NVIDIA's
-licence, and preload NCCL as `scripts/run_surrol.sh` does.
+licence, and preload NCCL as `scripts/run_surrol.sh` does. If `import torch` fails with an NCCL symbol error, run with `PYTHONNOUSERSITE=1`
+(user-site packages can shadow the CUDA wheels).
 
 ```bash
 python -m vantage.scripts.record_peg_gentle --seed 0 --video peg.mp4

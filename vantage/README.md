@@ -64,6 +64,16 @@ run.env.close()
 ## Tests
 
 ```bash
-python -m unittest discover -s vantage/tests -p "test_*.py"
-VANTAGE_SLOW=1 python -m unittest discover -s vantage/tests -p test_episode_smoke.py
+python -m unittest discover -s vantage/tests -p "test_*.py"          # about 300 CPU tests, a few seconds; no simulator window, no GPU
+VANTAGE_SLOW=1 python -m unittest discover -s vantage/tests -p test_episode_smoke.py      # one whole oracle episode per task (minutes)
+VANTAGE_SLOW=1 python -m unittest vantage.tests.test_cli_tools                           # also records a short peg clip where Isaac Sim and a GPU exist
 ```
+
+The default run covers the Rule C judgement and the task predicates on crafted inputs (`test_rule_c`, `test_task_predicates`), the phase
+logic of the oracles on scripted stub observations (`test_oracle_phases`), the strict-grip gates, the meters, the rendering math, the
+vision-only controller including a replay of a synthetic observation stream, and that every recorder and the visuomotor runner print their
+`--help` and take the options the docs show (`test_cli_tools`). `VANTAGE_SLOW=1` adds the whole-episode smoke tests; with `VM_STREAM=<dir>` the
+replay test also reads a stream recorded by `vm_run --record`. If `import torch` fails with an NCCL symbol error, run with `PYTHONNOUSERSITE=1`.
+
+The whole-episode tests stay opt-in because the six CPU episodes together take about 5.5 minutes on one core each (rings alone about 3 minutes, BiPeg 1.5 minutes;
+measured with two other jobs running) and GrapePeel needs a CUDA device on top.

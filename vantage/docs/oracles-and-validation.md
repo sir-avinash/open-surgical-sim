@@ -31,6 +31,12 @@ have reached `done`. Run it with `python -m vantage episode --task peg --strict`
 The driver also records a carry-drop check (fewer than both jaws on the object for 24 consecutive ticks while the oracle still holds
 it) and release metrics (height and speed at release, tool-versus-environment penetration during the retreat).
 
+The judgement itself is `vantage.validation.rule_c`: pure functions over the per-action and per-tick traces (`rule_c`, `action_ok`,
+`carry_loss_runs`, `retreat_penetration`), unit-tested with crafted traces at each threshold. Release height and speed are recorded, not
+gated: only the seated height after the release enters the verdict. The same split holds for the task predicates (`centre_ok`,
+`handover_ok`, `v3_ok`, `strip_ok`) and the weld-formation decisions of the strict grips (`may_form`, `bipeg_forms`, `gate_height`); the
+oracle phase machines are tested with scripted stub observations.
+
 ## The causality meter
 
 `vantage.validation.causality_meter.Meter` hooks the robot's step and, for every non-instrument body and every physics tick, records its speed,
