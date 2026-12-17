@@ -7,12 +7,12 @@ episode. Frames are 256x256 RGB at 10 Hz (the oracles decide at 5 Hz, so each co
 
 ![Seven tasks by ten viewpoints at one time step](media/dataset_grid_ep0_t10.png)
 
-*One episode of each task seen from its ten cameras at one time step (10% of the timeline of the grid video, 6.7 s). The last two columns (outlined) are
-drawn from the held-out viewpoint region. Labels at the left give the strict success flag of that episode: here the BiPeg episode failed.*
+*One episode of each task seen from its ten cameras at one time step (10% of the timeline of the grid video, 6.9 s). The last two columns (outlined) are
+drawn from the held-out viewpoint region. Labels at the left give the strict success flag of that episode: here the GrapePeel episode failed (its soft body diverged).*
 
 ![Multi-view grid video](media/dataset_grid_ep0.gif)
 
-*The same grid in motion: seconds 2 to 12 of the 67-second grid video, 6 frames per second instead of the native 10, not sped up.*
+*The same grid in motion: seconds 2 to 12 of the 70-second grid video, 6 frames per second instead of the native 10, not sped up.*
 
 ## Files
 
@@ -140,8 +140,7 @@ python -m vantage assemble --out ds --task peg=raw/episodes/peg --task bipeg=raw
 Episode `e` uses seed `seed_base + e`; episodes 0-7 are train, 8-9 val, 10-11 test (`config.SPLIT`). `--fixes default` turns on the harness
 options that were needed to keep the oracles inside their working range under randomization (slower lifts for pickplace and needlepick,
 a closed-loop wrist trim and stop-at-first-success for regrasp, a closed-loop tear for grape, a handover stall rule for bipeg, containment of
-diverged grape rollouts); `--fixes none` runs the oracles unchanged. A render stage needs about 4 GB of GPU memory per process and renders
-roughly 10 images per second per process on one GPU; `generate_toy_dataset.gpu_gate` limits the number of concurrent render stages.
+diverged grape rollouts); `--fixes none` runs the oracles unchanged. A render stage needs about 9 GB of GPU memory per process at its start and up to 11 GB while probing, and renders roughly 25 images per second per process on one GPU; run at most two on a 32 GB card (three ran it out of memory twice). `generate_toy_dataset.gpu_gate` limits the number of concurrent render stages and checks free memory only at the start. A wave whose contrast rule rebuilds many clones can crash the renderer: `--contrast-max-tries N` bounds the appearance redraws (default 8, recorded in the episode meta).
 
 ### A dataset without a simulator
 
@@ -205,64 +204,56 @@ cameras fell below 5 matches, against 3 of 40 on the full 22 to 34 marker frames
 
 ## What was measured
 
-Measured privately on a 56-episode confirmation run (8 waves of fresh seeds 2000-2011 x 7 tasks x 10 cameras = 141,900 images; this
-repository ships no data):
+Measured privately on a 84-episode run (twelve waves of fresh seeds 3000-3011 x 7 tasks x 10 cameras = 213,480 images, 43 GiB of raw episodes, 55 GiB assembled with its decompressed copy; this
+repository ships no data) after a two-episode trial run of the same tools. Every number below belongs to that run.
 
-* Oracle success under randomization (strict flag, 12 seeds per task, measured with `--fixes default`, i.e. the harness options on; with n = 12 every 95% interval is wide, 0.47-1.00 or more): peg 12/12,
-  bipeg 10/12, needlepick 9/12, regrasp 12/12, pickplace 12/12, rings 10/12, grape 12/12. **Three tasks stay below the 90% gate.**
-  Failures: bipeg at the handover confirmation; needlepick lift stalls at friction scales of 0.75-0.79 and one episode beyond the horizon;
-  rings at the lowest friction draws. The grape soft body diverged on two of the 12 development seeds (contained: the episode is truncated and flagged,
-  not fixed).
-* Storage and loader checks F1-F3 and F6-F12 pass; F4 fails on 10 of 1000 groups (two held-out cameras of three pickplace episodes share a
-  clamped field of view); F5 meets its throughput expectation (1662 and 1936 samples/s at four workers) and passes its memory criterion only
-  in the amended form (overhead above the batch payload): for 4 views x 50 frames the streaming loader holds 0.37 GiB above its 1.27 GiB
-  batch payload, where the default loader needs 4.97 GiB per worker.
-* Geometry: tool-tip reprojection median at most 1.0 px in 95.9% of the cameras that had at least five unoccluded marker matches (those are
-  90.2% of all cameras), p95 within 2.5 px in 88.2% of them, worst camera median 1.89 px; triangulation from at least three cameras 0.94 mm median
-  (worst file). The registered per-camera rule is not met everywhere.
-* Known weaknesses: contrast of fixed-colour objects (rings, the target ball and some pick-and-place objects) against randomized tables is not
-  guaranteed; the ambient light is one value per wave; cameras can still sit against an ECM link (only up to 160 vertices per arm link are
-  tested); the regrasp row is the hardest to see (a 1.2-1.6 px wire); optical flow is not produced; physics runs sequentially inside a
-  wave and the weld-assisted and proxy flags above apply to every episode.
+* Oracle success under randomization (strict flag, 12 seeds per task, `--fixes default`, Wilson 95% interval): peg 12/12 (0.76-1.00), bipeg 11/12 (0.65-0.98), needlepick 12/12, regrasp 12/12,
+  pickplace 11/12 (0.65-0.98), rings 12/12 (random target ring), grape 10/12 (0.55-0.95). On the development seeds 1000-1011 the same code gave 12, 9, 12, 12, 12, 12 and 10 of 12.
+  **Grape stays below the 90% gate** (the VBD cloth diverged in 6 of 36 randomized draws over three seed blocks; the episode is truncated, flagged and kept) and **bipeg is at 20/24 over the two blocks**
+  (11/12 here, 9/12 on the development seeds; failures at the handover confirmation, at the receiver weld, and in the strict causality check). Two mechanisms were tested and rejected: a deeper receiver grasp
+  (19/24 and 16/24 against 20/24) and a bound on the grape stiffness times damping scale (two of twelve new draws diverged at products 0.36 and 0.54).
+* Viewpoints (C1, per task over its 120 cameras): azimuth spread 167-179, elevation 42-55, vertical fov 38-40 degrees against 120 / 30 / 25; distance 107-578 mm. Per episode, the smallest spread of any episode is 135 / 21 / 26 degrees:
+  rings has episodes with an elevation spread of 21 degrees (its admissible region ends at 65 degrees elevation and the arms and ring walls reject low-elevation candidates), the other tasks keep at least 33 degrees.
+* Contrast (V2) fails in 9 of 84 episodes by the rule above (needlepick needle against the pad in four episodes, rings needle in two, pick-and-place and bipeg in three); the generation-time probe left 11 episodes not accepted after its redraws
+  (three waves were generated with at most three redraws instead of eight because the renderer crashed after many clone rebuilds). A single probe was enough in 68% of the episodes (57 of 84; peg 75%, bipeg 58%, needlepick 42%, regrasp 100%, pickplace 83%, rings 33%, grape 83%), at most nine probes were needed; the truncated distribution is the set of appearances that passed or exhausted the bound. Exposure (the reference card) is met in 81 of 84 episodes (three dim ones: needlepick 6 and 7, pickplace 9).
+* Target ball (V3): visible in every camera of the 12 NeedleRings episodes (minimum 0.96 of the frames of any camera; a probe render replaced cameras that lost it), all six rings occur as targets (T1).
+* Randomization coverage (R2) is met on the full set (0.76 to 0.99 of every range); determinism (R4) holds bitwise for the world labels of every task.
+* Geometry: tool-tip reprojection median at most 1.0 px in 95% and 95th percentile within 2.5 px in 85% of the 721 cameras (of 840) with at least five unoccluded marker matches, 82% both; worst judged camera 3.07 px median and 4.88 px 95th percentile
+  (grape and pick-and-place cameras; rings fails mostly the 95th percentile). G1 therefore fails its per-camera rule; triangulation 0.83 mm median (worst file); tool tip in frame 1.0.
+  The error grows with partial occlusion of the marker by the jaws (median 0.26 px at area ratio 0.9 or more, 2.46 px below 0.5); markers 5.5 and 8 mm ahead of the tip removed the occlusion bias but not the worst camera.
+* Format and loader (F1-F12): all pass except F5 in its registered form. F4 (multi-view groups): 0 violations in 1000 groups (70 of 1000 before the cameras were made distinct). F5: the streaming loader reads 2,239 samples/s with 4 workers
+  (at least 150 expected) with a peak worker memory of 1.61 GiB against the registered 1.5 GiB (fails) and 0.34 GiB above its batch payload (passes the amended criterion); the default loader needs 3.45 GiB above its payload (fails both).
+  F5 is an upper bound for a page-cache-resident dataset. F6 (LeWAM adapter) ran against a LeWAM checkout.
+* Throughput: waves of 7 tasks x 10 cameras took 23 to 43 minutes with two or three processes (render 25 images/s per process on average, 8.6 GB of GPU memory at start growing to 11 GB while probing: three concurrent renders ran the card out of memory twice).
+* Known weaknesses: bipeg and grape oracles below the gate; the contrast rule cannot be met for the needle against some pads and trays; clones rebuilt many times can crash the renderer; the ambient light is one value per wave; cameras can still sit against
+  an ECM link (only up to 160 vertices per arm link are tested); optical flow is not produced; physics runs sequentially inside a wave; the rings handover and end pose are the same for every target ring.
 
 ## A small real run through the whole pipeline
 
-To check the tools together on real renders, one run used all seven tasks, episodes 0 (train split) and 10 (test split), four cameras each
-(two training cameras and the two held-out slots), seed base 2000, with the harness options on:
+Before a full run, the tools were checked together on all seven tasks with episodes 0 (train split) and 10 (test split), ten cameras each, seed base 1000, with the harness options on:
 
 ```bash
-python -m vantage generate --ep 0  --k 4 --out raw --seed-base 2000 --fixes default --scene-rules --markers
-python -m vantage generate --ep 10 --k 4 --out raw --seed-base 2000 --fixes default --scene-rules --markers      # a second process, at the same time
-python -m vantage generate --ep 0  --k 4 --out raw_det --physics-only --fixes default --seed-base 2000          # determinism re-run
+python -m vantage generate --ep 0  --out raw --seed-base 1000 --fixes default --scene-rules --markers
+python -m vantage generate --ep 10 --out raw --seed-base 1000 --fixes default --scene-rules --markers      # a second process, at the same time
+python -m vantage generate --ep 0  --out raw_det --physics-only --fixes default --seed-base 1000          # determinism re-run
 python -m vantage assemble --out ds --task peg=raw/episodes/peg ...                                          # as above
 python -m vantage validate-raw --raw raw --raw-det raw_det --markers-dir raw/markers --out checks.json
 python -m vantage validate-geometry --dataset-dir raw --out geometry.json
 python -m vantage validate-rules --raw raw --out rules.json
-LEWAM_ROOT=<LeWAM checkout> python -m vantage validate --dataset-dir ds --episodes-dir raw/episodes --out format.json
+LEWAM_ROOT=<LeWAM checkout> python -m vantage validate --dataset-dir ds --episodes-dir raw/episodes --skip-bench --out format.json
 ```
 
-It produced 14 episodes (1,579 frames in the episode-0 wave and 1,867 in the episode-10 wave, 13,784 images; wave of episode 0: 831 s with 204 s of rendering at 31 images/s, wave of
-episode 10: 1,164 s with 385 s at 19 images/s while the other wave rendered), 4.3 GB of raw files and a 3.7 GB dataset with its decompressed copy.
-Two episodes per task are not a rate: every verdict below is a statement about these 14 episodes, and the checks that need a spread of draws or a
-validation episode are expected to fail or to report empty splits.
+It produced 14 episodes (37,040 images in two waves of 28 and 39 minutes). Two episodes per task are not a rate: every verdict below is a statement about these 14 episodes, and the coverage check R2 and the distinct-ring check T1 are not judged.
 
 | check | verdict | numbers |
 | --- | --- | --- |
-| P1 plumbing, L2 fixed cameras, C2 box fraction, G3 labels in frame, R1 readback, R3 distinct draws | pass | |
-| R4 determinism (physics-only re-run of episode 0) | pass | world labels bitwise equal for all seven tasks |
-| S1 strict success per task (needs 2 of 2) | fail | peg, needlepick, regrasp, pickplace, rings, grape 2/2; bipeg 1/2 (episode 0 aborted at the handover confirmation, the failure the status table lists) |
-| C1 viewpoint spread (azimuth 60, elevation 20, field of view 10 degrees) | fail | four cameras cannot always span it: regrasp elevation 11.9, pickplace azimuth 47.0 and field of view 8.1 degrees |
-| R2 coverage of each randomization range (60%) | fail | two draws cover 1% to 77% of a range |
-| V2 contrast of recoloured and fixed-colour objects (90% of visible frames) | fail | fixed-colour bipeg and rings objects against the drawn table, as listed under known weaknesses |
-| validate-rules (eye, view segment, chain clearance, needle width, contrast, exposure) | pass | all seven rules |
-| G1 tool-tip reprojection | fail | 53 of 56 cameras had at least 5 matches; median at most 1.0 px in 51 of 53, 95th percentile at most 2.5 px in 49 of 53; worst camera 1.42 and 4.06 px |
-| G2 triangulation (3.0 mm) | pass | worst file median 0.72 mm |
-| G3 tool in view (0.95) | pass | 1.0 |
-| F1-F3, F6-F12 | pass | F6 (LeWAM adapter, two cameras, both frame sources) ran against a LeWAM checkout |
-| F4 multi-view groups | fail | 70 of 1000 groups: the two held-out cameras of the pickplace episode 0 share the clamped 35 degree field of view, so two views have identical intrinsics |
-| F5 loader (registered thresholds) | fail | streaming loader 1,960 samples/s with 4 workers (at least 150 expected) but 1.56 GiB peak worker memory against the registered 1.5 GiB; with the amendment (memory above the batch payload) 0.30 GiB, which passes; the default loader needs 2.33 GiB above its payload and does not |
+| P1, L2, C1, C2, G3, R1, R3, R4 | pass | spreads 158-171 / 37-51 / 34-37 degrees; R4 world labels bitwise equal for all seven tasks |
+| S1 strict success (2 of 2 per task) | pass | all seven tasks 2/2 |
+| V2 pixel contrast, V3 target ball | pass | the ball is visible in every frame of every camera; one camera was replaced by the probe render |
+| validate-rules | 6 of 7 rules pass | the pixel-contrast acceptance of the generator was not reached in 2 of 14 episodes after eight redraws (needle against the pad or tray) |
+| G1 tool-tip reprojection | fail | 121 of 135 cameras judged; worst camera 1.15 px median and 4.01 px 95th percentile |
+| G2 triangulation, G3 | pass | 0.43 mm median (worst file), 1.0 |
+| F1-F4, F6-F12 | pass | F4 0 violations; F5 was run on the full dataset only |
 
-The throughput of F5 is an upper bound for a dataset this small, which the page cache holds. The run also found three defects in the tools, now
-fixed: F7 raised on a dataset with fewer than 200 frames, F12 raised when the dataset has no validation episode (and any raising check lost the
-whole report), and the grid tool raised on its default contact-sheet episodes. Noted but not changed: the noise table texture is not seamless
-at the left edge, because the cubic resize that builds it mirrors at the border.
+Defects found on the way: a probe-based contrast rule that cannot be met by construction (identical sibling rings, the second arm and the scope arm counted as objects, tray and table bodies sharing one colour), the mean colour of a 1-2 px wire understating its
+contrast, and ball occlusion by the ring walls that an arm-chain proxy cannot see. Noted but not changed: the noise table texture is not seamless at the left edge, because the cubic resize that builds it mirrors at the border.

@@ -22,15 +22,15 @@ Numbers below were measured privately on the oracle episodes of these tasks; thi
 "Causality" says what physically holds and moves the object. A weld-assisted grasp means a force-capped weld between the tool and the object
 forms while both jaws touch it and drops when contact is lost; the jaws are in contact, but the weld, not friction, carries the load.
 
-| task | oracle gate (own seeds) | on randomised fresh seeds (friction, mass, lights, tool start; measured with the oracle harness options that keep the oracles in range, switched on) | causality | known limits |
+| task | oracle gate (own seeds) | on randomised seeds, development 1000-1011 / fresh 3000-3011 (friction, mass, lights, tool start; measured with the oracle harness options that keep the oracles in range, switched on) | causality | known limits |
 | --- | --- | --- | --- | --- |
-| `peg` | strict Rule C 24/24 seeds | 12/12 | weld-assisted, strict gated weld, cap 10 | a few seeds release the block 1 mm above its seat |
-| `bipeg` | 11/12 (one seed aborts at the handover confirmation gate) | 10/12 (both failures at the handover) | weld-assisted, cap 10; the receiver weld is not guaranteed to form before the giver's ends (3 of 12 seeds) | below 90% |
-| `needlepick` | 36/36 (flat, arched and random needle poses, 12 each) | 9/12 (lifts stall on some low-friction draws; one episode exceeds the 90-action horizon) | weld-assisted, cap 20 | below 90% on fresh seeds |
-| `regrasp` | 16/16 | 12/12 | weld-assisted, cap 20 | the success predicate flickers at one action boundary on some seeds, so a harness option ends an episode at its first success |
-| `pickplace` | strict Rule C 11/12 (one seed has no two-jaw grasp) | 12/12 | weld-assisted, strict gated weld, cap 10 | the lift must be slowed for low friction |
-| `rings` | 24/24 centre-ring seeds; every one of the six target rings 3/3 | 10/12 (both failures at low friction) | weld-assisted, cap 20 | handover and end pose are the same for every target ring; the oracle failed at needle mass changes of 5% or more on the one seed tested |
-| `grape` | 24/24 | 12/12 | **proxy / hidden actuator by the audit rule**: scripted anchor snaps hold the flap, the seam is released by a scripted tip-gated rule, and there is no flap-jaw collision | the soft body can diverge at some stiffness/damping draws (contained, not fixed) |
+| `peg` | strict Rule C 24/24 seeds | 12/12, 12/12 | weld-assisted, strict gated weld, cap 10 | a few seeds release the block 1 mm above its seat |
+| `bipeg` | 11/12 (one seed aborts at the handover confirmation gate) | 9/12, 11/12 (failures at the handover confirmation at friction scales of 1.2 and above, at the receiver weld, and in the strict causality check) | weld-assisted, cap 10; the receiver weld is not guaranteed to form before the giver's ends (3 of 12 seeds) | 20/24 on the 24 randomised seeds: below the 90% gate |
+| `needlepick` | 36/36 (flat, arched and random needle poses, 12 each) | 12/12, 12/12 (a needle that slips out before the weld forms is grasped again) | weld-assisted, cap 20 | none measured |
+| `regrasp` | 16/16 | 12/12, 12/12 | weld-assisted, cap 20 | the success predicate flickers at one action boundary on some seeds, so a harness option ends an episode at its first success |
+| `pickplace` | strict Rule C 11/12 (one seed has no two-jaw grasp) | 12/12, 11/12 (one low-friction draw fails the strict causality check in the release phase) | weld-assisted, strict gated weld, cap 10 | the lift must be slowed for low friction |
+| `rings` | 24/24 centre-ring seeds; every one of the six target rings 3/3 | 12/12, 12/12 (random target ring) | weld-assisted, cap 20 | handover and end pose are the same for every target ring; the oracle failed at needle mass changes of 5% or more on the one seed tested |
+| `grape` | 24/24 | 10/12, 10/12 (the soft body diverged in the other two; contained and flagged) | **proxy / hidden actuator by the audit rule**: scripted anchor snaps hold the flap, the seam is released by a scripted tip-gated rule, and there is no flap-jaw collision | the soft body diverges in about one draw in six (6 of 36 over three seed blocks, at stiffness and damping products from 0.36 to 2.2; contained and flagged, not fixed): below the 90% gate |
 
 "Rule C" is the strict success rule described in [oracles-and-validation.md](oracles-and-validation.md). Success for `needlepick`,
 `regrasp`, `rings` and `grape` is each task's own predicate.
