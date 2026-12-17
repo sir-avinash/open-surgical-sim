@@ -67,13 +67,15 @@ def dome_scale(wave_seed):
 def apply_rigid_physics(te, ph, object_newton_bodies):
     """Scale all geom sliding friction and the manipulated objects' mass+inertia in the compiled CPU MuJoCo model; read the values back.
 
-    Returns a record with the realised values read FROM the solver. Contact friction in MuJoCo is the max over the pair, so scaling every geom
-    scales the effective friction (checked by `friction_readback`)."""
+    The rigid tasks' contact solver (CoupledContactMotor) uses `mu = min(10, product of the two geoms' sliding friction)`, so scaling every geom by s scales the pair
+    friction by s**2. Every geom is therefore scaled by sqrt(scale): the effective pair friction is then `scale` (0.7 to 1.4), the registered range.
+    Returns a record with the realised values read FROM the solver (geom ratio and the implied pair ratio)."""
     import mujoco
     sol = te.robot.solver
     m, dd = sol.mj_model, sol.mj_data
     f0 = m.geom_friction[:, 0].copy()
-    m.geom_friction[:, 0] = f0 * ph['friction_scale']
+    geom_scale = float(np.sqrt(ph['friction_scale']))
+    m.geom_friction[:, 0] = f0 * geom_scale
     mapping = sol.mjc_body_to_newton.numpy()[0]
     nat = [int(b) for b in range(m.nbody) if int(mapping[b]) in set(int(x) for x in object_newton_bodies)]
     before = [float(m.body_mass[b]) for b in nat]
@@ -85,7 +87,7 @@ def apply_rigid_physics(te, ph, object_newton_bodies):
         mujoco.mj_setConst(m, dd)
         dd.qpos[:], dd.qvel[:], dd.qacc_warmstart[:], dd.time = keep
         mujoco.mj_forward(m, dd)
-    return {'friction_scale_applied': float(ph['friction_scale']), 'geom_friction_mean_before': float(f0.mean()),
+    return {'friction_scale_applied': float(ph['friction_scale']), 'geom_friction_scale_applied': geom_scale, 'pair_friction_semantics': 'product', 'geom_friction_mean_before': float(f0.mean()),
             'geom_friction_mean_after': float(m.geom_friction[:, 0].mean()), 'object_native_bodies': nat,
             'object_mass_before': before, 'object_mass_after': [float(m.body_mass[b]) for b in nat],
             'mass_scale_applied': float(ph['mass_scale'])}

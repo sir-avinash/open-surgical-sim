@@ -101,12 +101,16 @@ class ApplyPhysics(unittest.TestCase):
         needle = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, 'needle')
         other_mass = float(m.body_mass[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, 'other')])
         rec = RZ.apply_rigid_physics(te, dict(friction_scale=.8, mass_scale=1.2), [needle - 1])      # newton index of the needle body
-        self.assertTrue(np.allclose(m.geom_friction[:, 0], .8))
+        self.assertTrue(np.allclose(m.geom_friction[:, 0], np.sqrt(.8)))
+        # regression: the solver's pair friction is the PRODUCT of the two geoms' values, so the effective pair value must equal the drawn scale (not its square)
+        self.assertAlmostEqual(float(m.geom_friction[0, 0] * m.geom_friction[1, 0]), .8)
         self.assertAlmostEqual(float(m.body_mass[needle]), .2 * 1.2)
         self.assertEqual(float(m.body_mass[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, 'other')]), other_mass)
         self.assertEqual(rec['object_native_bodies'], [needle])
         self.assertAlmostEqual(rec['object_mass_after'][0] / rec['object_mass_before'][0], 1.2)
-        self.assertAlmostEqual(rec['geom_friction_mean_after'] / rec['geom_friction_mean_before'], .8)
+        self.assertAlmostEqual(rec['geom_friction_mean_after'] / rec['geom_friction_mean_before'], np.sqrt(.8))
+        self.assertAlmostEqual((rec['geom_friction_mean_after'] / rec['geom_friction_mean_before']) ** 2, .8)
+        self.assertEqual(rec['pair_friction_semantics'], 'product')
 
     def test_identity_scales_change_nothing(self):
         te, m = self.env()
@@ -143,3 +147,11 @@ class Config(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RegisteredConstants(unittest.TestCase):
+    def test_lift_command_and_grape_draw_has_no_stability_truncation(self):
+        self.assertEqual(C.NEEDLEPICK_LIFT_CMD, 0.3)
+        ph = RZ.draw('grape', 3000, 0)['physics']
+        self.assertNotIn('damp_redraws', ph)
+        self.assertTrue(C.GRAPE_DAMP_SCALE[0] <= ph['damp_scale'] <= C.GRAPE_DAMP_SCALE[1])      # a product bound was tried and falsified (see docs/dataset.md)
