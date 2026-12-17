@@ -150,6 +150,12 @@ if __name__ == '__main__':
 
 
 class RegisteredConstants(unittest.TestCase):
+    def test_registered_thresholds_of_the_second_dataset_round(self):
+        th = C.THRESHOLDS
+        self.assertEqual((th['az_spread_deg_min'], th['el_spread_deg_min'], th['fov_spread_deg_min']), (120., 30., 25.))
+        self.assertEqual((C.BALL_VISIBLE_MIN, C.BALL_GEOM_MIN, C.TARGET_RING_MIN_DISTINCT, C.MARKER_STRIDE_MAX), (0.85, 0.90, 4, 5))
+        self.assertEqual((th['tip_reproj_median_px'], th['tip_reproj_p95_px'], th['oracle_success_min']), (1.0, 2.5, 0.90))      # G1 and S1 are unchanged
+
     def test_lift_command_and_grape_draw_has_no_stability_truncation(self):
         self.assertEqual(C.NEEDLEPICK_LIFT_CMD, 0.3)
         ph = RZ.draw('grape', 3000, 0)['physics']

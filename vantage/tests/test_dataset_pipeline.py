@@ -18,7 +18,7 @@ from vantage.dataset import assemble, config as C, labels as L, synthetic
 SCHEMA_COLUMNS = ['ep_offset', 'ep_len', 'timestamp', 'progress', 'success', 'tool_pose_world', 'gripper_state', 'gripper_target', 'action_world',
                   'action', 'action_valid', 'action_exec', 'tool_joints', 'tool_jac', 'noise_joint_offset', 'noise_joint_jitter', 'noise_cam_offset',
                   'noise_cam_jitter', 'cam_intrinsics', 'cam_world_from_cam', 'cam_descriptor', 'cam_heldout', 'ep_task_id', 'ep_seed', 'ep_scale',
-                  'ep_split', 'ep_success_strict', 'ep_success_first_t', 'ep_causality_flag', 'ep_oracle', 'ep_rand_json', 'ep_meta_json', 'action_stats']
+                  'ep_split', 'ep_target_ring', 'ep_success_strict', 'ep_success_first_t', 'ep_causality_flag', 'ep_oracle', 'ep_rand_json', 'ep_meta_json', 'action_stats']
 
 
 @unittest.skipIf(torch is None, 'torch is not installed')

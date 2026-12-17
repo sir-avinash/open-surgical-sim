@@ -83,7 +83,7 @@ def f1(ds, eps_dir, M):
                 if not np.array_equal(h, z[key]) or h.dtype != z[key].dtype:
                     bad.append(f'{t} ep{e} {key}')
             meta = json.loads(str(z['meta_json']))
-            if int(f['ep_split'][e]) != meta['split'] or int(f['ep_seed'][e]) != meta['seed']:
+            if int(f['ep_split'][e]) != meta['split'] or int(f['ep_seed'][e]) != meta['seed'] or ('ep_target_ring' in f and int(f['ep_target_ring'][e]) != int(meta.get('target_ring', -1))):
                 bad.append(f'{t} ep{e} meta')
     return {'pass': not bad, 'episodes': n_ep, 'pixel_columns_compared': n_pix, 'mismatches': bad[:20], 'n_mismatches': len(bad)}
 

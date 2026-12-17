@@ -348,7 +348,8 @@ def run_generic(task, seed, rdraw, fixes=frozenset()):
             policy = RegraspTipTrim(env, policy)
     elif task == 'rings':
         from vantage.tasks.needle_rings_regrasp_v3 import NeedleRingsRegraspV3
-        env = NeedleRingsRegraspV3(seed); obs = env.reset(seed=seed); te = env
+        env = NeedleRingsRegraspV3(seed, target_ring=C.RINGS_TARGET_RING); obs = env.reset(seed=seed); te = env
+        ro.meta['target_ring'] = int(env.target_ring_id()); rdraw['target_ring'] = int(env.target_ring_id())
         policy = lambda o: env.get_oracle_action(o); maxa = 420
     elif task == 'grape':
         from vantage.tasks.grape_peel import GrapePeel
@@ -473,7 +474,8 @@ def episode_points(ro):
     T = len(ro.snap); out = []
     ring = None
     if ro.task == 'rings':
-        rc, ra = te.ring_geometry(); ring = np.asarray(rc, float)
+        from vantage.tasks.needle_rings_regrasp import RING_IDS
+        ring = np.stack([np.asarray(te.ring_geometry(i)[0], float) for i in sorted(RING_IDS)])      # all six rings: the framing must not reveal the target
     for t in range(T):
         q = ro.snap.body_q[t].astype(float)
         pts = [_axes_pad(ro.snap.tool[t][:, :3] / 1000. * S, PAD_TOOL), _axes_pad(q[wrist, :3], PAD_TOOL)]
@@ -482,7 +484,7 @@ def episode_points(ro):
             c = qo[:, :3] + Rotation.from_quat(qo[:, 3:]).apply(com[obj])
             pts.append(_axes_pad(c, PAD_OBJ))
         if ring is not None:
-            pts.append(_axes_pad(ring[None], 0.12))
+            pts.append(_axes_pad(ring, 0.12))
         if ro.task == 'grape':
             g, f = ro.snap.soft[t]
             pts.append(g[::24].astype(float)); pts.append(f[::6].astype(float))
@@ -528,6 +530,28 @@ def robot_segment_points(ro, every=6, per_seg=10):
     return np.concatenate(out)
 
 
+def robot_chain_frames(ro, every=2, per_seg=10):
+    """Per sampled frame the dense chain points of the PSM kinematic chains (list of (n, 3) arrays); the occlusion proxy of the target-ball rule."""
+    labels = list(ro.te.robot.model.body_label)
+    chains = []
+    for p in _prefixes(ro.task):
+        idx = []
+        for n in CHAIN:
+            m = [i for i, l in enumerate(labels) if l.split('/')[-1] == p + '_' + n]
+            if m: idx.append(m[0])
+        chains.append(idx)
+    out = []
+    for t in range(0, len(ro.snap), every):
+        q = ro.snap.body_q[t].astype(float); pts = []
+        for idx in chains:
+            P = q[idx, :3]
+            for a, b in zip(P[:-1], P[1:]):
+                f = np.linspace(0, 1, per_seg)[:, None]
+                pts.append(a[None] * (1 - f) + b[None] * f)
+        out.append(np.concatenate(pts))
+    return out
+
+
 def needle_track(ro):
     """(T,3) sim-unit needle centre per frame for the needle tasks, else None."""
     from vantage.rendering import presentation as look
@@ -551,6 +575,7 @@ def finalize(ro, scene_rules=False):
     else:
         ro.geom, ro.view_targets, ro.needle_T = None, None, None
     ro.obstacles = robot_segment_points(ro)
+    ro.ball = (np.asarray(ro.te.goal, float), robot_chain_frames(ro)) if ro.task == 'rings' else None
     pts = episode_points(ro)
     flat = np.concatenate(pts if isinstance(pts, list) else list(pts))
     ro.points_T = pts

@@ -2,7 +2,7 @@
 """Checks of the viewpoint, contrast and exposure rules from the per-episode json written by the generator.
 
 usage: python -m vantage.scripts.validate_toy_rules --raw DIR/raw --out rules.json
-Rules: eye >= 0.15 sim from any shape, view segment >= 0.03 sim, chain clearance >= 0.5 sim, needle wire >= 1.2 px (needle tasks), contrast_ok for every recoloured role,
+Rules (generation time): pixel contrast probe accepted (`fixed_object_contrast`: every critical object against its neighbours, redraw statistics), eye >= 0.15 sim from any shape, view segment >= 0.03 sim, chain clearance >= 0.5 sim, needle wire >= 1.2 px (needle tasks), contrast_ok for every recoloured role,
 exposure card >= 0.30 (or listed), plus the rejection / redraw statistics.
 """
 import os, sys, json, glob, argparse
@@ -45,7 +45,9 @@ def main():
             tab = r['surface']['color']
             for role, col in (r.get('recolored') or {}).items():
                 if not contrast_ok(tab, col): rec['recolor_bad'].append((os.path.basename(f), role))
-            if att and att[-1]['failing_ids']: rec['fixed_bad'].append((os.path.basename(f), att[-1]['failing_ids']))
+            cr = r.get('contrast_rule')          # pixel contrast probe at generation time: accepted flag and one record per attempt
+            rec.setdefault('contrast_attempts', []).append(len(cr['attempts']) if cr else None)
+            if cr and not cr['accepted']: rec['fixed_bad'].append((os.path.basename(f), cr['attempts'][-1]['failing']))
             ex = (r['light'].get('exposure') or {})
             rec['exposure'].append(dict(ep=os.path.basename(f)[2:5], final=ex.get('final_p95'), first=(ex.get('measured') or [None])[0], redraws=ex.get('redraws'), passed=ex.get('passed')))
         rec['eye_min'] = min(eye) if eye else None; rec['seg_min'] = min(seg) if seg else None; rec['chain_min'] = min(chain) if chain else None; rec['needle_px_min'] = min(npx) if npx else None
@@ -56,6 +58,9 @@ def main():
         if rec['recolor_bad']: allok['recolor_contrast'] = False
         if rec['fixed_bad']: allok['fixed_object_contrast'] = False
         if any(not e['passed'] for e in rec['exposure']): allok['exposure'] = False
+        ca = [x for x in rec.get('contrast_attempts', []) if x is not None]
+        rec['contrast_rejection'] = dict(episodes=len(ca), first_probe_accept_frac=(float(np.mean([x == 1 for x in ca])) if ca else None), mean_probes=(float(np.mean(ca)) if ca else None), max_probes=(max(ca) if ca else None),
+                                         not_accepted=len(rec['fixed_bad']))
         rec['exposure_first_draw_pass_frac'] = float(np.mean([(e['first'] or 0) >= 0.30 for e in rec['exposure']])) if rec['exposure'] else None
         res['per_task'][t] = rec
     res['checks'] = allok
@@ -63,7 +68,7 @@ def main():
     print(json.dumps(allok, indent=1))
     for t, r in res['per_task'].items():
         print(t, 'n', r['n'], 'eye_min', r['eye_min'] and round(r['eye_min'], 3), 'seg_min', r['seg_min'] and round(r['seg_min'], 3), 'chain_min', r['chain_min'] and round(r['chain_min'], 2), 'needle_px_min', r['needle_px_min'] and round(r['needle_px_min'], 2),
-              'cam_rej', r['camera_rejections'], 'app_attempts', r['appearance_attempts'], 'expo_first_pass', r['exposure_first_draw_pass_frac'])
+              'cam_rej', r['camera_rejections'], 'contrast_probes', r.get('contrast_attempts'), 'expo_first_pass', r['exposure_first_draw_pass_frac'])
 
 
 if __name__ == '__main__':

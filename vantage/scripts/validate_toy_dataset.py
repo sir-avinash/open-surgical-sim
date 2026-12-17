@@ -67,8 +67,9 @@ def main():
             rb = meta['meta'].get('physics_readback', {})
             if 'friction_scale_applied' in rb:
                 ratio = rb['geom_friction_mean_after'] / rb['geom_friction_mean_before']
-                e['friction_readback_ratio'] = ratio; e['friction_scale_drawn'] = ph['friction_scale']
-                readbacks.append(abs(ratio / ph['friction_scale'] - 1))
+                pair = ratio ** 2 if rb.get('pair_friction_semantics') == 'product' else ratio       # the contact solver multiplies the two geoms' friction
+                e['friction_readback_ratio'] = ratio; e['friction_pair_ratio'] = pair; e['friction_scale_drawn'] = ph['friction_scale']
+                readbacks.append(abs(pair / ph['friction_scale'] - 1))
                 if rb['object_mass_before'] and rb['object_mass_before'][0] > 0:
                     mr = rb['object_mass_after'][0] / rb['object_mass_before'][0]; readbacks.append(abs(mr / ph['mass_scale'] - 1)); e['mass_readback_ratio'] = mr
             elif 'GRAPE' in rb:
@@ -99,6 +100,7 @@ def main():
             # L2: usd drift
             drift = meta['meta']['timing'].get('usd_camera_drift_max')
             if drift is None or drift != 0.0: L2_fail.append((t, e['ep'], drift))
+            if t == 'rings': rec.setdefault('target_rings', []).append(int(meta.get('target_ring', -1)))
             succ += int(meta['success_strict']); first_ok += int(meta['success_first_t'] >= 0)
             rec['episodes'].append(e)
         n = len(eps[t])
@@ -128,6 +130,10 @@ def main():
     r2 = {t: {k: round(v['coverage'], 3) for k, v in r['range_coverage'].items() if v['randomised']} for t, r in pt.items()}
     checks['R2'] = {'pass': all(c >= th['rand_axis_coverage_min'] for t in r2.values() for c in t.values()), 'coverage': r2,
                     'not_randomised': {t: [k for k, v in r['range_coverage'].items() if not v['randomised']] for t, r in pt.items()}}
+    if 'target_rings' in pt.get('rings', {}):
+        tr = pt['rings']['target_rings']
+        checks['T1'] = {'pass': all(r >= 0 for r in tr) and (len(set(tr)) >= C.TARGET_RING_MIN_DISTINCT or len(tr) < 2 * C.TARGET_RING_MIN_DISTINCT), 'target_rings': tr, 'distinct': len(set(tr)),
+                        'note': f'NeedleRings target ring logged per episode and drawn from the six rings: at least {C.TARGET_RING_MIN_DISTINCT} distinct rings when the set has {2 * C.TARGET_RING_MIN_DISTINCT} or more episodes'}
     checks['R3'] = {'pass': all(r['distinct_draws'] == r['n'] and r['distinct_first_frames'] == r['n'] for r in pt.values()), 'per_task': {t: (r['distinct_draws'], r['distinct_first_frames'], r['n']) for t, r in pt.items()}}
     checks['S1'] = {'pass': all(r['strict_rate'] >= th['oracle_success_min'] for r in pt.values() if r['n']),
                     'per_task': {t: {'strict': f"{r['strict_success']}/{r['n']}", 'wilson95': r['strict_wilson95'], 'first_success': f"{r['first_success']}/{r['n']}"} for t, r in pt.items()},
@@ -147,40 +153,47 @@ def main():
                       'pixels_equal_frac': None,
                       'pass': bool(m1['success_strict'] == m2['success_strict'] and abs(T1 - T2) <= 0.1 * T1 and np.median(d) <= th['determinism_pos_tol_mm'])}
         checks['R4'] = {'pass': all(v.get('pass') for v in det.values()), 'per_task': det}
-    # ---------------- V2 contrast (marker pass seg masks, episodes 0/5/10)
+    # ---------------- V2 contrast and V3 target-ball visibility (marker pass: rendered pixels and instance ids, validation-only copy of the episodes)
     if a.markers_dir:
-        import colorsys
-        v2 = {}
+        from vantage.dataset import contrast as CT
+        v2, v3 = {}, {}
         for fn in sorted(glob.glob(os.path.join(a.markers_dir, '*.npz'))):
             z = np.load(fn); name = os.path.basename(fn)
             seg = z['seg']; pix = z['pixels']; ids = json.loads(str(z['seg_ids']))
-            vals = sorted(set(ids.values()))
-            tool_id, table_ids = 1, (0, 2)
             res_ids = {}
-            for oid in [v for v in vals if v not in (0, 1, 2, -1)]:
-                seen = tot = good = 0
-                for k in range(seg.shape[0]):
-                    for j in range(seg.shape[1]):
-                        m = seg[k, j] == oid; tm = np.isin(seg[k, j], table_ids)
-                        tot += 1
-                        if m.sum() < 20 or tm.sum() < 50: continue
-                        seen += 1
-                        rgb = pix[k, j].astype(float) / 255.
-                        lin = lambda c: np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
-                        lo = float(lin(rgb[m].mean(0)) @ [.2126, .7152, .0722]); lt = float(lin(rgb[tm].mean(0)) @ [.2126, .7152, .0722])
-                        ratio = (max(lo, lt) + .01) / (min(lo, lt) + .01)
-                        h1 = colorsys.rgb_to_hsv(*rgb[m].mean(0))[0]; h2 = colorsys.rgb_to_hsv(*rgb[tm].mean(0))[0]
-                        dh = abs((h1 - h2 + .5) % 1. - .5) * 360
-                        good += int(ratio >= 1.5 or dh >= 30)
-                if seen: res_ids[int(oid)] = {'visible_samples': seen, 'total': tot, 'contrast_ok_frac': good / seen}
+            tools = [int(i) for i in z['instrument_ids']] if 'instrument_ids' in z.files else [1]
+            recol = ({int(i): (str(z['recolor_roles'][n]) if 'recolor_roles' in z.files else f'id{i}') for n, i in enumerate(z['recolor_ids'])}) if 'recolor_ids' in z.files else None
+            for oid in CT.critical_ids(ids.values(), tools):
+                nb = None if (recol is None or (name.startswith('rings_') and oid == C.RINGS_BALL_ID)) else CT.neighbour_set(oid, recol)     # as in render.neighbour_ids_of
+                samples = [CT.object_contrast(pix[k, j], seg[k, j], oid, tool_ids=tools, neighbour_ids=nb) for k in range(seg.shape[0]) for j in range(seg.shape[1])]
+                su = CT.contrast_summary(samples)
+                if su['visible']:
+                    bad = [s_ for s_ in samples if s_ is not None and not s_['ok']]
+                    res_ids[int(oid)] = {'visible_samples': su['visible'], 'total': su['total'], 'contrast_ok_frac': su['ok_frac'],
+                                         'worst_delta_e': min(s_['worst_delta_e'] for s_ in samples if s_ is not None), 'failing_neighbour_ids': sorted({g for s_ in bad for g, v in s_['groups'].items() if not v[2]})}
             tool_lum = []
             for k in range(seg.shape[0]):
                 for j in range(0, seg.shape[1], 3):
-                    m = seg[k, j] == tool_id
+                    m = seg[k, j] == 1
                     if m.sum() >= 20: tool_lum.append(float(pix[k, j][m].astype(float).mean() / 255.))
             v2[name] = {'object_ids': res_ids, 'tool_mean_value_median': float(np.median(tool_lum)) if tool_lum else None}
+            if name.startswith('rings_') and 3 in ids.values():      # V3: the red target ball (source id 3) in frame and not occluded, per camera
+                cnt = (seg == 3).sum((2, 3)); cams, ratio = [], []
+                Kc, Tc = z['cam_intrinsics'], z['cam_world_from_cam']; ball_mm = np.asarray(z['ball_world_sim'], float) / 5. * 1000.
+                for k in range(cnt.shape[0]):
+                    zc = float((ball_mm - Tc[k][:3, 3]) @ Tc[k][:3, 2])                  # depth of the ball along the optical axis (mm)
+                    uv = Kc[k][0, 0] * np.array([(ball_mm - Tc[k][:3, 3]) @ Tc[k][:3, 0], (ball_mm - Tc[k][:3, 3]) @ Tc[k][:3, 1]]) / zc + 128.
+                    inside = bool(zc > 0 and (uv >= 0).all() and (uv < 256).all())
+                    expected = np.pi * (Kc[k][0, 0] * (C.BALL_RADIUS_SIM / 5. * 1000.) / max(zc, 1e-6)) ** 2         # projected disc area (px)
+                    vis = inside & (cnt[k] >= max(C.BALL_MIN_PX, C.BALL_PIX_FRAC * expected))
+                    cams.append(float(vis.mean())); ratio.append(float(np.percentile(cnt[k], 90) / max(expected, 1e-9)))
+                v3[name] = {'per_camera_visible_frac': cams, 'min': min(cams), 'p90_mask_over_expected_disc': ratio}
         okv = [x['contrast_ok_frac'] >= 0.9 for v in v2.values() for x in v['object_ids'].values()]
-        checks['V2'] = {'pass': bool(okv) and all(okv), 'per_file': v2, 'note': 'per source id (needle / objects / goal / tray): fraction of frames with the id visible >= 20 px whose contrast to the table passes'}
+        checks['V2'] = {'pass': bool(okv) and all(okv), 'per_file': v2, 'rule': f'pixel contrast against the actual neighbours: CIELAB delta E >= {C.PIX_DELTA_E} or luminance ratio >= {C.PIX_LUM_RATIO}, per neighbour id; every critical object in >= 0.9 of its visible samples',
+                        'note': 'per source id (needle / objects / goal / tray / ball): fraction of marker-pass samples with the id visible (>= 20 px) whose neighbour ring passes'}
+        if v3:
+            checks['V3'] = {'pass': all(v['min'] >= C.BALL_VISIBLE_MIN for v in v3.values()), 'per_file': v3, 'threshold': C.BALL_VISIBLE_MIN,
+                            'note': 'NeedleRings red target ball (id 3): fraction of marker-pass frames, per camera, with its mask >= max(BALL_MIN_PX, BALL_PIX_FRAC x the camera p90 mask size)'}
     res['checks'] = checks
     json.dump(res, open(a.out, 'w'), indent=1, default=float)
     print(json.dumps({k: v['pass'] for k, v in checks.items()}))

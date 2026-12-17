@@ -17,7 +17,7 @@ KEY_BASE = 6.4e4          # key light power at L = 2 scene units (reference: pre
 KEY_L = 2.5
 DOME_BASE = 60.0
 APERTURE = 20.955
-MARKER_FWD = 0.016      # validation markers sit this far (sim, 3.2 mm real) ahead of the tool-tip origin along the jaw axis (tip frame +z): outside the jaws
+MARKER_FWD = 0.016      # validation markers sit this far (sim, 3.2 mm real) ahead of the tool-tip origin along the jaw axis (tip frame +z). Offsets of 5.5 and 8 mm were tried (docs/dataset.md, G1): they removed the occlusion bias but did not improve the worst camera
 
 
 class _T:
@@ -203,6 +203,42 @@ class Clone:
     pass
 
 
+def _source_id_of_shape(c, material_path):
+    """Source id (registered id of the body prim) of the shape a presentation material path refers to (`.../{role}_{shape index}`); -1 when it is not registered."""
+    import re
+    m = re.search(r'_(\d+)$', material_path)
+    if not m: return -1
+    prim = c.view.scene.shape_paths.get(int(m.group(1)))
+    reg = c.view.camera.objects; hit = [r for r in reg if prim is not None and (str(prim) == r or str(prim).startswith(r + '/'))]
+    return int(reg[max(hit, key=len)]) if hit else -1
+
+
+def neighbour_ids_of(c, oid):
+    """Ids an object is judged against (see `contrast.neighbour_set`): the static scene, the table / board (0, 2, unregistered) and the recoloured roles, whose colours the appearance
+    draw can change. Recoloured ids of the same role share one colour and are not neighbours of each other; the target ball is judged against every non-instrument neighbour (None)."""
+    from . import contrast as CT
+    if c.task == 'rings' and int(oid) == C.RINGS_BALL_ID:
+        return None
+    return CT.neighbour_set(oid, getattr(c, 'recolor_ids', {}))
+
+
+def instrument_ids(c):
+    """Source ids of the instruments (PSM arms and the scope arm) of a clone: the registered body paths whose Newton label starts with psm / psm2 / ecm, plus id 1.
+    In the two-arm tasks the second arm carries its own id (4 in BiPeg / Regrasp / Rings; the scope arm is 5 in Rings), so the id alone does not say it is a tool."""
+    import re
+    labels = list(c.ro.te.robot.model.body_label); out = {1}
+    for path, oid in c.view.camera.objects.items():
+        m = re.search(r'body_(\d+)$', path)
+        if m and int(m.group(1)) < len(labels) and labels[int(m.group(1))].split('/')[0] in ('psm', 'psm2', 'ecm'):
+            out.add(int(oid))
+    return sorted(out)
+
+
+def critical_object_ids(c):
+    from . import contrast as CT
+    return CT.critical_ids(c.view.camera.objects.values(), instrument_ids(c))
+
+
 class Hub:
     def __init__(self, tex_dir=None):
         tex_dir = tex_dir or os.path.join(C.scratch_dir(), 'vantage_tex')
@@ -217,7 +253,7 @@ class Hub:
         self.dome.GetIntensityAttr().Set(DOME_BASE * scale)
 
     # ---------------------------------------------------------------- clone construction
-    def add_clone(self, idx, ro, rdraw, cams, *, depth=False, seg=False, markers=False):
+    def add_clone(self, idx, ro, rdraw, cams, *, depth=False, seg=False, markers=False, attempt=None, history=None):
         from pxr import UsdGeom, UsdLux, Gf
         import omni.replicator.core as rep
         from vantage.rendering import presentation as look
@@ -225,42 +261,37 @@ class Hub:
         c = Clone(); c.idx, c.ro, c.rdraw, c.cams, c.task = idx, ro, rdraw, cams, ro.task
         c.root = f'/Clone{idx}'
         env = ro.te
-        c.attempts = []
-        for attempt in range(C.CONTRAST_MAX_TRIES):
-            ap = dict(rdraw['appearance']) if attempt == 0 else self._redraw_appearance(rdraw, attempt)
-            xf = UsdGeom.Xform.Define(stage, c.root); xf.ClearXformOpOrder(); xf.AddTranslateOp().Set(Gf.Vec3d(idx * SPACING, 0, 0))
-            c.view = make_view(ro.task, ro.te, stage, c.root + '/S', idx)
-            surface = look.sample_surface(ap['surface_kind'], ap['surface_seed'])
-            c.surface = surface
-            orig_bind = look._bind_pbr
-            recolored = {}; adjusted = {}
-            def bind(stage_, prim, path, color, metallic, roughness, specular=None, emissive=None, _ap=ap, _surface=surface):
-                role = path.rsplit('/', 1)[-1].rsplit('_', 1)[0]
-                if role in ('piece', 'peg', 'tray', 'board', 'gauze'):
-                    import colorsys
-                    v0 = max(colorsys.rgb_to_hsv(*color)[2], 0.12)
-                    hue = _ap['obj_hue'] + (0.06 if role in ('peg', 'board') else 0.)
-                    sat = _ap['obj_sat'] * (0.7 if role in ('tray', 'board') else 1.)
-                    color, adj = solve_contrast(_surface['color'], hue, sat, v0 * _ap['obj_value_gain'])
-                    recolored[role] = [float(x) for x in color]; adjusted[role] = bool(adj)
-                return orig_bind(stage_, prim, path, color, metallic, roughness, specular=specular, emissive=emissive)
-            look._bind_pbr = bind
-            try:
-                c.roles = look.apply_materials(c.view, env, surface)
-                getattr(c.view, 'post_materials', lambda s: None)(surface)
-            finally:
-                look._bind_pbr = orig_bind
-            c.recolored, c.recolor_adjusted = recolored, adjusted
-            alb = object_albedos(stage, c.view)
-            fails = {int(k): [round(float(x), 3) for x in v] for k, v in alb.items() if not contrast_ok(surface['color'], v)}
-            c.attempts.append(dict(attempt=attempt, surface_kind=ap['surface_kind'], surface_seed=ap['surface_seed'], table_rgb=[float(x) for x in surface['color']],
-                                   object_albedo={int(k): [round(float(x), 3) for x in v] for k, v in alb.items()}, failing_ids=fails, recolor_adjusted=adjusted))
-            if not fails:
-                break
-            if attempt < C.CONTRAST_MAX_TRIES - 1:       # a registered fixed-colour object (ring, goal, flap, ...) is too close to the sampled table: draw another appearance and rebuild the clone
-                try: c.view.close()
-                except Exception: pass
-                stage.RemovePrim(c.root)
+        attempt = int(rdraw.get('appearance_attempt', 0)) if attempt is None else int(attempt)      # the marker pass rebuilds the accepted appearance
+        c.attempts = list(history or [])
+        ap = dict(rdraw['appearance']) if attempt == 0 else self._redraw_appearance(rdraw, attempt)
+        xf = UsdGeom.Xform.Define(stage, c.root); xf.ClearXformOpOrder(); xf.AddTranslateOp().Set(Gf.Vec3d(idx * SPACING, 0, 0))
+        c.view = make_view(ro.task, ro.te, stage, c.root + '/S', idx)
+        surface = look.sample_surface(ap['surface_kind'], ap['surface_seed'])
+        c.surface = surface
+        orig_bind = look._bind_pbr
+        recolored = {}; adjusted = {}; recolored_ids = {}
+        def bind(stage_, prim, path, color, metallic, roughness, specular=None, emissive=None, _ap=ap, _surface=surface):
+            role = path.rsplit('/', 1)[-1].rsplit('_', 1)[0]
+            if role in ('piece', 'peg', 'tray', 'board', 'gauze'):
+                recolored_ids[_source_id_of_shape(c, path)] = role
+                import colorsys
+                v0 = max(colorsys.rgb_to_hsv(*color)[2], 0.12)
+                hue = _ap['obj_hue'] + (0.06 if role in ('peg', 'board') else 0.)
+                sat = _ap['obj_sat'] * (0.7 if role in ('tray', 'board') else 1.)
+                color, adj = solve_contrast(_surface['color'], hue, sat, v0 * _ap['obj_value_gain'])
+                recolored[role] = [float(x) for x in color]; adjusted[role] = bool(adj)
+            return orig_bind(stage_, prim, path, color, metallic, roughness, specular=specular, emissive=emissive)
+        look._bind_pbr = bind
+        try:
+            c.roles = look.apply_materials(c.view, env, surface)
+            getattr(c.view, 'post_materials', lambda s: None)(surface)
+        finally:
+            look._bind_pbr = orig_bind
+        c.recolored, c.recolor_adjusted = recolored, adjusted
+        c.recolor_ids = {i: r for i, r in recolored_ids.items() if i >= 0}       # id -> role of every recoloured shape
+        alb = object_albedos(stage, c.view)
+        c.attempts.append(dict(attempt=attempt, surface_kind=ap['surface_kind'], surface_seed=ap['surface_seed'], table_rgb=[float(x) for x in surface['color']],
+                               object_albedo={int(k): [round(float(x), 3) for x in v] for k, v in alb.items()}, recolor_adjusted=adjusted))
         c.appearance = ap
         c.tex = self._ground_and_texture(c, ap, surface)
         if ro.task == 'grape' and ap['grape_hue_shift'] != 0:
@@ -312,6 +343,71 @@ class Hub:
         ap['surface_kind'] = C.SURFACE_KINDS[int(rng.integers(len(C.SURFACE_KINDS)))]; ap['surface_seed'] = int(rng.integers(1 << 30))
         ap['obj_hue'] = float(rng.uniform(*C.OBJ_HUE)); ap['obj_sat'] = float(rng.uniform(*C.OBJ_SAT)); ap['obj_value_gain'] = float(rng.uniform(0.85, 1.15))
         return ap
+
+    # ---------------------------------------------------------------- pixel contrast rule (V2 at generation time)
+    def attach_seg(self, c):
+        import omni.replicator.core as rep
+        for an, prod in zip(c.ann, c.products):
+            if 'seg' not in an:
+                an['seg'] = rep.AnnotatorRegistry.get_annotator('instance_id_segmentation_fast'); an['seg'].attach(prod)
+
+    def detach_seg(self, c):
+        for an, prod in zip(c.ann, c.products):
+            if 'seg' in an:
+                try: an['seg'].detach(prod)
+                except Exception: pass
+                del an['seg']
+
+    def contrast_probe(self, clones, frames=None):
+        """Probe render with instance ids: for every clone, camera and probe frame, the pixel contrast of each critical object against its neighbours (`dataset.contrast`).
+        Returns {idx: {object id: [samples]}} (None entries: not measurable in that view)."""
+        import omni.replicator.core as rep
+        from . import contrast as CT
+        for c in clones: self.attach_seg(c)
+        res = {c.idx: {} for c in clones}
+        nfr = C.PIX_PROBE_FRAMES if frames is None else frames
+        for j in range(nfr):
+            for c in clones: self.sync(c, int(round(j * (len(c.ro.snap) - 1) / max(nfr - 1, 1))))
+            rep.orchestrator.step(rt_subframes=4, delta_time=0., pause_timeline=False)
+            rep.orchestrator.step(rt_subframes=4, delta_time=0., pause_timeline=False)
+            for c in clones:
+                ids = critical_object_ids(c); tools = instrument_ids(c)
+                for k, an in enumerate(c.ann):
+                    rgb = np.asarray(an['rgb'].get_data())[..., :3]
+                    seg = seg_to_source_ids(c, an['seg'].get_data())
+                    for oid in ids:
+                        res[c.idx].setdefault(oid, []).append(CT.object_contrast(rgb, seg, oid, tool_ids=tools, neighbour_ids=neighbour_ids_of(c, oid)))
+        for c in clones: self.detach_seg(c)
+        return res
+
+    def enforce_contrast(self, clones, rebuild, log=print):
+        """Rejection rule on rendered pixels: a clone is accepted when every critical object passes the pixel contrast against its actual neighbours in at least
+        C.PIX_PROBE_PASS of its measurable samples; otherwise the clone is rebuilt with appearance sub-draw `attempt` (table surface, recoloured roles; deterministic from the seed),
+        up to C.CONTRAST_MAX_TRIES redraws. `rebuild(old_clone, attempt, history)` returns the new clone. Returns (clones, {idx: record})."""
+        from . import contrast as CT
+        rec = {c.idx: dict(attempts=[], accepted=False) for c in clones}
+        clones = list(clones)
+        for attempt in range(C.CONTRAST_MAX_TRIES + 1):
+            todo = [c for c in clones if not rec[c.idx]['accepted']]
+            if not todo: break
+            res = self.contrast_probe(todo)
+            failing = []
+            for c in todo:
+                per = {int(o): CT.contrast_summary(v) for o, v in res[c.idx].items()}
+                why = {int(o): sorted({g for s_ in v if s_ is not None and not s_['ok'] for g, x in s_.get('groups', {}).items() if not x[2]}) for o, v in res[c.idx].items()}
+                bad = {o: s['ok_frac'] for o, s in per.items() if s['ok_frac'] is not None and s['ok_frac'] < C.PIX_PROBE_PASS}
+                rec[c.idx]['attempts'].append(dict(attempt=attempt, objects=per, failing=bad, failing_neighbours={o: why[o] for o in bad}, surface_kind=c.appearance['surface_kind']))
+                if not bad: rec[c.idx]['accepted'] = True
+                else: failing.append(c)
+            log(f'  contrast attempt {attempt}: ' + ', '.join(f'{c.task}={"ok" if rec[c.idx]["accepted"] else sorted(rec[c.idx]["attempts"][-1]["failing"])}' for c in todo))
+            if attempt == C.CONTRAST_MAX_TRIES: break
+            for c in failing:
+                new = rebuild(c, attempt + 1, c.attempts)
+                clones[clones.index(c)] = new
+        for c in clones:
+            c.contrast = rec[c.idx]
+            c.attempts[-1]['contrast_probe'] = rec[c.idx]['attempts'][-1] if rec[c.idx]['attempts'] else None
+        return clones, rec
 
     # ---------------------------------------------------------------- exposure rule 
     CARD_ALBEDO = 0.5

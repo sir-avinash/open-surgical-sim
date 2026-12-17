@@ -120,6 +120,7 @@ TARGET_RING_MIN_DISTINCT = 4    # check T1: distinct target rings among the Need
 BALL_CLEAR = 0.05               # sim units (10 mm real): the eye->ball line keeps this far from every sampled arm-chain point (occlusion proxy)
 BALL_GEOM_MIN = 0.90            # fraction of sampled frames in which the ball is in frame and not occluded by the chain proxy (camera acceptance)
 BALL_VISIBLE_MIN = 0.85         # check V3 (rendered pixels): fraction of marker-pass frames with the ball visible (below), in every camera
+RINGS_BALL_ID = 3               # source id of the red target ball in NeedleRings
 BALL_RADIUS_SIM = 0.015         # the rendered target ball (sphere.urdf radius 0.003 x scale 5)
 BALL_PIX_FRAC = 0.5             # a frame counts when the ball's mask has at least this fraction of its projected disc area (and BALL_MIN_PX pixels)
 BALL_MIN_PX = 8

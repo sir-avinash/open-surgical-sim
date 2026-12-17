@@ -107,7 +107,7 @@ def main():
     cams = {}
     for t, ro in rolls.items():
         seed = ro.seed
-        cams[t], clog = CM.sample_cameras(ro.points_flat, ro.az0, seed, k=a.k, max_tries=(800 if a.scene_rules else 200), obstacles=ro.obstacles, geom=ro.geom, targets=ro.view_targets, needle=ro.needle_T)
+        cams[t], clog = CM.sample_cameras(ro.points_flat, ro.az0, seed, k=a.k, max_tries=(800 if a.scene_rules else 200), obstacles=ro.obstacles, geom=ro.geom, targets=ro.view_targets, needle=ro.needle_T, task=t, ball=ro.ball)
         timing[t]['camera_rejections'] = len(clog); ro.camera_log = clog
     # ---- 3. render all clones in one stage
     from vantage.dataset import render as RD
@@ -125,6 +125,14 @@ def main():
         for c in clones:
             timing[c.task]['exposure'] = exp[c.idx]; timing[c.task]['appearance_attempts'] = len(c.attempts)
         print(f'exposure rule {time.time() - t0:.0f}s', flush=True)
+        # the key light is final after the exposure rule, so the contrast probe judges the light the frames are rendered with
+        def rebuild(c, attempt, hist):
+            hub.remove(c); c.ro.rdraw['appearance_attempt'] = attempt
+            return hub.add_clone(c.idx, c.ro, c.rdraw, c.cams, depth=(split == 2), seg=False, attempt=attempt, history=hist)
+        t0 = time.time(); clones, crec = hub.enforce_contrast(clones, rebuild, log=lambda m: print(m, flush=True))
+        for c in clones:
+            timing[c.task]['contrast_attempts'] = len(crec[c.idx]['attempts']); timing[c.task]['contrast_accepted'] = crec[c.idx]['accepted']
+        print(f'contrast rule {time.time() - t0:.0f}s', flush=True)
     t0 = time.time()
     out = hub.render(clones, rt_subframes=a.rt, progress=lambda t, T: print(f'  render frame {t}/{T}', flush=True) if t % 100 == 0 else None)
     render_s = time.time() - t0
@@ -141,10 +149,10 @@ def main():
         held = np.array([cam['heldout'] for cam in c.cams])
         jac = TK.compute_jac(t, ro.te, ro.snap)
         off, jit, coff, cjit = noise_draws(t, T, K, ro.rdraw)
-        meta = dict(task=t, task_id=C.TASK_ID[t], seed=ro.seed, scale=5.0, causality_flag=C.CAUSALITY[t], oracle=C.ORACLE[t], success_strict=bool(ro.success_strict),
+        meta = dict(task=t, task_id=C.TASK_ID[t], seed=ro.seed, scale=5.0, causality_flag=C.CAUSALITY[t], oracle=C.ORACLE[t], success_strict=bool(ro.success_strict), target_ring=ro.meta.get('target_ring', -1),
                     success_first_t=arr['success_first_t'], split=split,
-                    rand=dict(ro.rdraw, dome_scale=dome, camera_descriptors=[dict(zip(['az_abs', 'el', 'dist_mm', 'vfov', 'az_rel', 'heldout'], map(float, d)), box_frac=float(cm['box_frac']), ndc_edge=float(cm['ndc_edge']), backoff=float(cm['backoff']), unit=cm['unit'], needle_px=cm.get('needle_px'), eye_clear=cm.get('eye_clear'), seg_clear=cm.get('seg_clear'), chain_clear=float(cm['chain_clear'])) for d, cm in zip(desc, c.cams)],
-                              surface=c.surface, recolored=c.recolored, appearance_realised=c.appearance, appearance_attempts=c.attempts, recolor_adjusted=c.recolor_adjusted, texture=c.tex, roles=c.roles, light_pos_world_sim=c.light_pos.tolist(), az_ref_deg=ro.az0),
+                    rand=dict(ro.rdraw, dome_scale=dome, camera_descriptors=[dict(zip(['az_abs', 'el', 'dist_mm', 'vfov', 'az_rel', 'heldout'], map(float, d)), box_frac=float(cm['box_frac']), ndc_edge=float(cm['ndc_edge']), backoff=float(cm['backoff']), unit=cm['unit'], needle_px=cm.get('needle_px'), ball_frac=cm.get('ball_frac'), stratum_fallback=cm.get('stratum_fallback'), eye_clear=cm.get('eye_clear'), seg_clear=cm.get('seg_clear'), chain_clear=float(cm['chain_clear'])) for d, cm in zip(desc, c.cams)],
+                              surface=c.surface, recolored=c.recolored, appearance_realised=c.appearance, appearance_attempts=c.attempts, contrast_rule=getattr(c, 'contrast', None), recolor_adjusted=c.recolor_adjusted, texture=c.tex, roles=c.roles, light_pos_world_sim=c.light_pos.tolist(), az_ref_deg=ro.az0),
                     meta=dict(ro.meta, physics_ok=bool(ro.ok), timing=timing[t], camera_rejections=ro.camera_log, wave_ep=a.ep))
         d = dict(pixels=out[c.idx]['rgb'], tool_pose_world=arr['tool_pose_world'], gripper_state=arr['gripper_state'], gripper_target=arr['gripper_target'],
                  success=arr['success'], action_exec=arr['action_exec'], tool_joints=arr['tool_joints'], tool_jac=jac,
@@ -199,7 +207,7 @@ def main():
         mdir = os.path.join(a.out, 'markers'); os.makedirs(mdir, exist_ok=True)
         for mc in mclones:
             np.savez(os.path.join(mdir, f'{mc.task}_ep{a.ep:03d}.npz'), pixels=res[mc.idx], seg=segs[mc.idx], seg_ids=json.dumps(mc.view.camera.objects), frames=np.array(sel[mc.idx]), cam_intrinsics=np.stack([CM.labels_for(cm)[0] for cm in mc.cams]),
-                     cam_world_from_cam=np.stack([CM.labels_for(cm)[1] for cm in mc.cams]), tool_pose_world=np.stack(mc.ro.snap.tool)[sel[mc.idx]], marker_fwd_sim=np.array(RD.MARKER_FWD))
+                     cam_world_from_cam=np.stack([CM.labels_for(cm)[1] for cm in mc.cams]), instrument_ids=np.array(RD.instrument_ids(mc)), recolor_ids=np.array(sorted(mc.recolor_ids), np.int64), recolor_roles=np.array([mc.recolor_ids[i] for i in sorted(mc.recolor_ids)] or ['none']), ball_world_sim=(np.asarray(mc.ro.te.goal, float) if mc.task == 'rings' else np.zeros(3)), tool_pose_world=np.stack(mc.ro.snap.tool)[sel[mc.idx]], marker_fwd_sim=np.array(RD.MARKER_FWD))
     except Exception:
         traceback.print_exc(); print('MARKER PASS FAILED', flush=True)
     print(json.dumps(timing['_wave']), flush=True)

@@ -153,6 +153,7 @@ def assemble_task(task, ep_paths, out_dir, overwrite=False, log=print):
         f.create_dataset('ep_seed', data=np.array([m['seed'] for m in metas], np.int64))
         f.create_dataset('ep_scale', data=np.array([m['scale'] for m in metas], np.float32))
         f.create_dataset('ep_split', data=split)
+        f.create_dataset('ep_target_ring', data=np.array([int(m.get('target_ring', -1)) for m in metas], np.int16))     # NeedleRings target ring id, -1 for the other tasks
         f.create_dataset('ep_success_strict', data=np.array([m['success_strict'] for m in metas], bool))
         f.create_dataset('ep_success_first_t', data=np.array([m['success_first_t'] for m in metas], np.int32))
         for name, width, key in (('ep_causality_flag', 192, 'causality_flag'), ('ep_oracle', 96, 'oracle')):
