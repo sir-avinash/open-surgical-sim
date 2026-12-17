@@ -221,6 +221,54 @@ class FormatValidatorAndGrid(unittest.TestCase):
         run_main(vf, ['--dataset-dir', one, '--synthetic', '--skip-bench', '--only', 'F7', '--out', out])
         self.assertTrue(json.load(open(out))['summary']['F7'])
 
+    _small_ids = __import__('itertools').count()
+
+    def small_dataset(self, n_eps):
+        old = synthetic.LENGTH_A
+        synthetic.LENGTH_A = [12, 18]
+        try:
+            eps = synthetic.write_synthetic_dataset(os.path.join(self.tmp.name, f'small_eps{n_eps}_{next(self._small_ids)}'), n_eps=n_eps, seed=6, tasks=['SynthOne'])
+            out = os.path.join(self.tmp.name, f'small{n_eps}_{next(self._small_ids)}')       # several tests build one: never reuse a directory
+            with redirect_stdout(io.StringIO()):
+                assemble.assemble_dataset(eps, out, do_decompress=True)
+        finally:
+            synthetic.LENGTH_A = old
+        return out
+
+    def test_f12_reports_splits_a_small_dataset_does_not_have_instead_of_crashing(self):
+        # two episodes are both train: there is no val and no test episode, and the loader refuses an empty split
+        from vantage.scripts import validate_toy_format as vf
+        ds = vf.DS(self.small_dataset(2))
+        res = vf.f12(ds, vf.load_modules(), np.random.default_rng(0))
+        self.assertTrue(res['pass'], res)
+        self.assertIn('val', res['empty_splits']); self.assertIn('test_ep', res['empty_splits'])
+        self.assertNotIn('train', res['empty_splits'])
+        self.assertTrue(res['splits']['val']['empty'])
+        self.assertGreater(res['splits']['train']['draws'], 0)
+
+    def test_f12_on_a_dataset_with_every_split_has_no_empty_split(self):
+        from vantage.scripts import validate_toy_format as vf
+        res = vf.f12(vf.DS(self.ds), vf.load_modules(), np.random.default_rng(0))
+        self.assertEqual(res['empty_splits'], []); self.assertTrue(res['pass'])
+
+    def test_grid_tool_skips_sheet_episodes_a_small_dataset_does_not_have(self):
+        if shutil.which('ffmpeg') is None:
+            self.skipTest('ffmpeg is not installed')
+        from vantage.scripts import make_toy_grid as mg
+        out = os.path.join(self.tmp.name, 'grid_small')
+        run_main(mg, ['--dataset-dir', self.small_dataset(2), '--out-dir', out, '--tasks', 'SynthOne', '--tile', '32'])      # default --sheet-eps is 0,3,5,8
+        self.assertTrue(os.path.exists(os.path.join(out, 'toy_grid_ep0.mp4')))
+        self.assertTrue(any(n.startswith('contact_') for n in os.listdir(out)))
+
+    def test_a_crashing_check_is_reported_and_the_other_checks_still_run(self):
+        from vantage.scripts import validate_toy_format as vf
+        out = os.path.join(self.tmp.name, 'crash.json')
+        with mock.patch.object(vf, 'f8', side_effect=RuntimeError('boom')):
+            run_main(vf, ['--dataset-dir', self.ds, '--synthetic', '--skip-bench', '--only', 'F7,F8', '--out', out])
+        doc = json.load(open(out))
+        self.assertIs(doc['summary']['F8'], False); self.assertEqual(doc['checks']['F8']['status'], 'error'); self.assertIn('boom', doc['checks']['F8']['error'])
+        self.assertIs(doc['summary']['F7'], True)
+
     def test_a_corrupted_decompressed_frame_is_still_caught_by_f7(self):
         from vantage.scripts import validate_toy_format as vf
         bad = os.path.join(self.tmp.name, 'bad7'); shutil.copytree(self.ds, bad)

@@ -613,7 +613,13 @@ def f12(ds, M, rng):
     Ld = M['loader']
     viol, per = [], {}
     for split in Ld.SPLITS:
-        v = Ld.VantageDataset(ds.dir, split=split, W=10, views=1, load_pixels=False)
+        try:
+            v = Ld.VantageDataset(ds.dir, split=split, W=10, views=1, load_pixels=False)
+        except ValueError as exc:
+            if 'no eligible samples' not in str(exc):
+                raise
+            per[split] = dict(empty=True, draws=0, draw_violations=0, structural_violations=0, eligible_samples=0)      # a small dataset may hold no episode of this split
+            continue
         keys = list(Ld.KeySampler(v, 3000, seed=5))
         bad = 0
         for ti, e, cams, t in keys:
@@ -645,7 +651,7 @@ def f12(ds, M, rng):
         f = ds.h5[t]
         v = Ld.VantageDataset(ds.dir, tasks=[t], split='train', W=10, views=1, load_pixels=False)
         leak += int(np.isin(v.elig[0]['eps'], np.flatnonzero(f['ep_split'][:] == 2)).sum())
-    return {'pass': not viol and leak == 0, 'splits': per, 'test_episodes_in_train': leak}
+    return {'pass': not viol and leak == 0, 'splits': per, 'empty_splits': sorted(k for k, r in per.items() if r.get('empty')), 'test_episodes_in_train': leak}
 
 
 # ------------------------------------------------------------------------------------------------ main
@@ -673,7 +679,16 @@ def main():
     ds = DS(args.dataset_dir)
     rng = np.random.default_rng(args.seed)
     want = set(args.only.split(',')) if args.only else None
-    run = lambda name, fn, *a: (print(f'[{name}] ...', flush=True), fn(*a))[1] if (want is None or name in want) else {'pass': None, 'status': 'not run'}
+    def run(name, fn, *a):
+        if want is not None and name not in want:
+            return {'pass': None, 'status': 'not run'}
+        print(f'[{name}] ...', flush=True)
+        try:
+            return fn(*a)
+        except Exception as exc:                  # one crashing check must not lose the report of the others
+            import traceback
+            traceback.print_exc()
+            return {'pass': False, 'status': 'error', 'error': f'{type(exc).__name__}: {exc}'[:400]}
     results = {}
     t0 = time.time()
     results['F1'] = run('F1', f1, ds, args.episodes_dir, M)

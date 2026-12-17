@@ -91,7 +91,8 @@ def main():
     for t in ORDER:
         rows = []
         kt = ds.tasks[ds.task_names.index(t)].K
-        for e in eps:
+        n_eps = len(ds.tasks[ds.task_names.index(t)].ep_len)
+        for e in [e for e in eps if e < n_eps] or list(range(min(n_eps, 4))):       # a small dataset may hold fewer episodes than the default sheet list
             v = ds.read_episode_views(t, e, cams=sorted({c for c in (0, 2, 4, 6, kt - 2, kt - 1) if 0 <= c < kt})); T = v.shape[1]; ti = int(0.5 * (T - 1))
             row = np.hstack([cv2.resize(v[c, ti], (192, 192), interpolation=cv2.INTER_AREA) for c in range(v.shape[0])])
             label(row, f'ep {e} t={ti / 10:.1f}s', (4, 14)); rows.append(row)
