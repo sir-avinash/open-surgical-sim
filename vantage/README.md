@@ -16,8 +16,9 @@ python -m vantage --help
 ```
 
 The root `pyproject.toml` installs `open-surgical-sim` alone. `vantage/pyproject.toml` (`vantage-wam`) depends on it and on `gymnasium`, `newton`, `warp-lang`, `h5py`, `pyarrow`,
-`pandas`, `Pillow`, `opencv-python-headless`, `mujoco`, `psutil`, `hdf5plugin`, `numpy` and `scipy`; `torch` is an optional extra
-(`pip install -e "vantage[torch]"`). You install Isaac Sim 6.0.1 yourself for rendering and video; the physics of the rigid tasks runs on the CPU.
+`pandas`, `Pillow`, `opencv-python-headless`, `mujoco`, `psutil`, `numpy` and `scipy`; `torch` is an optional extra
+(`pip install -e "vantage[torch]"`), and so is `hdf5plugin` for the LeWAM adapter (`pip install -e "vantage[lewam]"`; the dataset files are gzip-compressed and
+need no plugin to read). You install Isaac Sim 6.0.1 yourself for rendering and video; the physics of the rigid tasks runs on the CPU.
 
 ## Layout
 
