@@ -388,7 +388,7 @@ def f7(ds, rng):
             mm = np.load(os.path.join(ds.dir, 'decomp', t, f'{col}.npy'), mmap_mode='r')
             if list(mm.shape) != meta['views'][col] or mm.shape != (N, 3, 256, 256):
                 viol.append(f'{t} {col} shape {mm.shape} vs meta {meta["views"][col]}')
-            rows = rng.choice(N, 200, replace=False)
+            rows = rng.choice(N, min(200, N), replace=False)      # a dataset of one short episode has fewer than 200 frames
             for r in rows:
                 if not np.array_equal(mm[r], f[col][int(r)].transpose(2, 0, 1)):
                     viol.append(f'{t} {col} row {r}')

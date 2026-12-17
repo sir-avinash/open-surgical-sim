@@ -49,6 +49,27 @@ def triangulate(Ks, Ts, uvs):
     return X[:3] / X[3]
 
 
+def g1_verdict(cams, th, min_matches=None):
+    """G1 verdict from per-camera records ({n_unoccluded, median_px, p95_px, ...}).
+
+    Only cameras with at least `min_matches` unoccluded marker matches are judged (a median or a 95th percentile of fewer samples says little).
+    Without any such camera the check has nothing to judge and says so: verdict 'insufficient_samples' with `pass` None, never a silent pass or fail.
+    The thresholds (median and p95 reprojection error) are those of `vantage.dataset.config.THRESHOLDS`, unchanged."""
+    from vantage.dataset import config as C
+    min_matches = C.G1_MIN_MATCHES if min_matches is None else min_matches
+    ok = [c for c in cams if c['n_unoccluded'] >= min_matches]
+    with_data = [c for c in cams if c['median_px'] is not None]
+    out = {'cameras_checked': len(cams), 'cameras_with_data': len(with_data), 'cameras_judged': len(ok), 'min_matches': min_matches,
+           'worst_median_px': max([c['median_px'] for c in with_data] or [None]), 'worst_p95_px': max([c['p95_px'] for c in cams if c['p95_px'] is not None] or [None])}
+    if not ok:
+        out.update({'verdict': 'insufficient_samples', 'pass': None,
+                    'note': f'no camera has {min_matches} unoccluded marker matches; render more marker frames (the generator writes at least about {C.MARKER_MIN_FRAMES} per episode) or use longer episodes'})
+        return out
+    passed = max(c['median_px'] for c in ok) <= th['tip_reproj_median_px'] and max(c['p95_px'] for c in ok) <= th['tip_reproj_p95_px']
+    out.update({'verdict': 'pass' if passed else 'fail', 'pass': bool(passed)})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--dataset-dir', help='directory holding markers/*.npz (default: $VANTAGE_DATA_ROOT/raw)'); ap.add_argument('--out', default='geometry.json')
     a = ap.parse_args()
@@ -106,14 +127,9 @@ def main():
                                                  'triangulation_err_mm_p95': float(np.percentile(tri_err, 95)) if tri_err else None, 'triangulated_points': len(tri_err)}
         allm += meds; allp95 += [c['p95_px'] for c in per_cam if c['p95_px'] is not None]
     cams = [c for f in res['per_file'].values() for c in f['cameras']]
-    MIN_N = 5
-    ok_cams = [c for c in cams if c['n_unoccluded'] >= MIN_N]
+    ok_cams = [c for c in cams if c['n_unoccluded'] >= C.G1_MIN_MATCHES]
     res['G1_coverage'] = {'cameras_with_>=5_unoccluded_matches': len(ok_cams), 'of': len(cams)}
-    allm = [c['median_px'] for c in ok_cams]; allp95 = [c['p95_px'] for c in ok_cams]
-    res['G1'] = {'cameras_checked': len(cams), 'cameras_with_data': len([c for c in cams if c['median_px'] is not None]),
-                 'worst_median_px': max([c['median_px'] for c in cams if c['median_px'] is not None] or [None]),
-                 'worst_p95_px': max([c['p95_px'] for c in cams if c['p95_px'] is not None] or [None]),
-                 'pass': bool(allm) and max(allm) <= th['tip_reproj_median_px'] and max(allp95) <= th['tip_reproj_p95_px']}
+    res['G1'] = g1_verdict(cams, th)
     tri = [f['triangulation_err_mm_median'] for f in res['per_file'].values() if f['triangulation_err_mm_median'] is not None]
     res['G2'] = {'worst_file_median_mm': max(tri) if tri else None, 'threshold_mm': th['triangulation_median_mm'], 'pass': bool(tri) and max(tri) <= th['triangulation_median_mm']}
     vf = [c['in_view_frac'] for c in cams]

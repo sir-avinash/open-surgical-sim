@@ -55,6 +55,18 @@ CONTRAST_MIN_HUE_DEG = 40.
 EXPOSURE_MIN_CARD = 0.30         # 95th percentile of the linear luminance on a diffuse reference card (albedo 0.5, floating 0.5 sim above the work centre, visible only in the probe render) in frame 0, median over the cameras that see it; section 8.6
 CONTRAST_MAX_TRIES = 8
 EXPOSURE_MAX_TRIES = 8
+# --- validation-only marker renders (`generate --markers`): every `marker_stride(T)`-th frame, enough of them for the per-camera checks of `validate-geometry`
+MARKER_STRIDE_MAX = 5           # the stride of long episodes
+MARKER_MIN_FRAMES = 20          # marker frames a shorter episode should still give (4 times G1_MIN_MATCHES: occlusion and the match gate drop some)
+G1_MIN_MATCHES = 5              # unoccluded marker matches a camera needs before its reprojection error is judged (G1)
+
+
+def marker_stride(n_frames):
+    """Frame stride of the marker render of an episode with `n_frames` frames: 5 for episodes of 100 frames or more, smaller for short ones so that
+    at least about MARKER_MIN_FRAMES marker frames exist (stride 1 below 40 frames)."""
+    return max(1, min(MARKER_STRIDE_MAX, int(n_frames) // MARKER_MIN_FRAMES))
+
+
 # --- timing
 TICKS_PER_FRAME = 24            # 240 Hz physics -> 10 Hz frames
 FRAME_DT = 0.1

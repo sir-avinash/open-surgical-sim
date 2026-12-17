@@ -161,7 +161,13 @@ python -m vantage grid --dataset-dir ds --out-dir grid --ep 0                   
 multi-view groups, F5 loader throughput and memory (minutes; `--skip-bench` leaves it out), F6 LeWAM adapter (skipped without `LEWAM_ROOT`),
 F7 decompressed copy, F8 index, F9 load-time noise, F10 sampler, F11 augmentation and crops, F12 split leakage. `--synthetic` enables the
 analytic-kinematics part of F9 for a dataset made by `python -m vantage synthetic`. The marker renders for `validate-geometry` come from
-`generate --markers` (an emissive sphere 3.2 mm ahead of each tool tip, rendered every 5th frame, never in dataset frames).
+`generate --markers` (an emissive sphere 3.2 mm ahead of each tool tip, rendered every 5th frame for episodes of 100 frames or more and at a shorter stride below that (`config.marker_stride`: at least about 20 marker frames, every frame under 40), never in dataset frames).
+
+`validate-geometry` judges a camera's tool-tip reprojection (G1: median at most 1.0 px, 95th percentile at most 2.5 px) only when the camera has at
+least 5 unoccluded marker matches (`config.G1_MIN_MATCHES`); the thresholds are unchanged. If no camera has that many, G1 reports the verdict
+`insufficient_samples` with `pass: null` instead of a fail or a pass. That happened on a 21-frame run when markers were written every 5th frame:
+5 marker frames per camera leave at most 5 matches per tool, and occlusion removes some (in a 5-frame truncation of real marker renders 27 of 40
+cameras fell below 5 matches, against 3 of 40 on the full 22 to 34 marker frames). Short episodes now get a shorter stride.
 
 ## What was measured
 

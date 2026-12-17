@@ -31,11 +31,10 @@ def run_main(module, argv):
     return out.getvalue()
 
 
-def marker_file(path, rotation_error_deg=0.):
+def marker_file(path, rotation_error_deg=0., T_frames=6):
     """A marker npz: K = 4 cameras around a tool moving along a line, an emissive disc rendered at every projected tip.
     `rotation_error_deg` perturbs the STORED extrinsics (the rendered discs stay where the true cameras put them)."""
     rng = np.random.default_rng(0)
-    T_frames = 6
     tip_sim = np.array([2.7, 0., 3.5]) + np.outer(np.linspace(0, 1, T_frames), [.06, .04, .02])
     pts = tip_sim[:, None] + rng.uniform(-.02, .02, (T_frames, 5, 3))
     cams, _ = CM.sample_cameras(pts.reshape(-1, 3), 0., seed=5, k=4, n_heldout=1)
@@ -69,6 +68,18 @@ class GeometryValidator(unittest.TestCase):
         self.assertTrue(res['G2']['pass'], res['G2'])
         self.assertTrue(res['G3']['pass'], res['G3'])
 
+    def test_too_few_marker_frames_give_insufficient_samples_not_a_verdict(self):
+        res = self.run_on(T_frames=4)                                  # at most 4 matches per camera: below the 5 a camera needs before it is judged
+        self.assertEqual(res['G1']['verdict'], 'insufficient_samples')
+        self.assertIsNone(res['G1']['pass'])
+        self.assertEqual(res['G1']['cameras_judged'], 0); self.assertEqual(res['G1']['min_matches'], C.G1_MIN_MATCHES)
+        self.assertIn('marker frames', res['G1']['note'])
+        self.assertTrue(res['G3']['pass'])                             # the other checks still report
+
+    def test_five_marker_frames_are_enough_to_judge_a_camera(self):
+        res = self.run_on(T_frames=C.G1_MIN_MATCHES)
+        self.assertEqual(res['G1']['verdict'], 'pass'); self.assertTrue(res['G1']['pass'])
+
     def test_wrong_extrinsics_are_caught(self):
         res = self.run_on(rotation_error_deg=3.)
         self.assertFalse(res['G1']['pass'] and res['G2']['pass'])
@@ -86,6 +97,57 @@ class GeometryValidator(unittest.TestCase):
         X = np.array([10., 20., 30.])
         uvs = [vg.project(k, t, X)[0] for k, t in zip(Ks, Ts)]
         self.assertTrue(np.allclose(vg.triangulate(Ks, Ts, uvs), X, atol=1e-6))
+
+
+class G1Verdict(unittest.TestCase):
+    th = C.THRESHOLDS
+
+    @staticmethod
+    def cam(n, med, p95):
+        return {'n_unoccluded': n, 'median_px': med, 'p95_px': p95}
+
+    def test_thresholds_are_the_registered_ones(self):
+        self.assertEqual((self.th['tip_reproj_median_px'], self.th['tip_reproj_p95_px'], C.G1_MIN_MATCHES), (1.0, 2.5, 5))
+
+    def test_boundaries_are_inclusive_and_just_outside_fails(self):
+        v = lambda med, p95: vg.g1_verdict([self.cam(8, med, p95)], self.th)
+        self.assertEqual(v(1.0, 2.5)['verdict'], 'pass')
+        self.assertEqual(v(1.0 + 1e-9, 2.5)['verdict'], 'fail')
+        self.assertEqual(v(1.0, 2.5 + 1e-9)['verdict'], 'fail')
+        self.assertIs(v(1.0, 2.5)['pass'], True); self.assertIs(v(2.0, 2.5)['pass'], False)
+
+    def test_only_cameras_with_enough_matches_are_judged(self):
+        res = vg.g1_verdict([self.cam(5, .4, 1.), self.cam(4, 9., 30.), self.cam(0, None, None)], self.th)
+        self.assertEqual((res['verdict'], res['cameras_judged'], res['cameras_checked'], res['cameras_with_data']), ('pass', 1, 3, 2))
+        self.assertEqual(res['worst_median_px'], 9.)                    # reported over every camera with data, judged or not
+        self.assertEqual(vg.g1_verdict([self.cam(5, .4, 1.), self.cam(6, 1.2, 1.)], self.th)['verdict'], 'fail')
+
+    def test_no_judgeable_camera_is_neither_pass_nor_fail(self):
+        for cams in ([], [self.cam(0, None, None)], [self.cam(4, .1, .1)] * 5):
+            res = vg.g1_verdict(cams, self.th)
+            self.assertEqual(res['verdict'], 'insufficient_samples'); self.assertIsNone(res['pass'])
+        self.assertEqual(vg.g1_verdict([self.cam(2, .1, .1)], self.th, min_matches=2)['verdict'], 'pass')
+
+
+class MarkerStride(unittest.TestCase):
+    def test_long_episodes_keep_the_stride_of_five(self):
+        for n in (100, 101, 250, 1000):
+            self.assertEqual(C.marker_stride(n), 5)
+
+    def test_short_episodes_get_a_shorter_stride_with_enough_marker_frames(self):
+        self.assertEqual([C.marker_stride(n) for n in (1, 21, 39, 40, 41, 60, 80, 99)], [1, 1, 1, 2, 2, 3, 4, 4])
+        for n in range(21, 400):
+            frames = len(range(0, n, C.marker_stride(n)))
+            self.assertGreaterEqual(frames, min(n, C.MARKER_MIN_FRAMES), n)             # at least ~20 marker frames (every frame below that)
+
+    def test_a_21_frame_episode_now_yields_21_marker_frames_instead_of_5(self):
+        self.assertEqual(len(range(0, 21, 5)), 5)                       # the old fixed stride
+        self.assertEqual(len(range(0, 21, C.marker_stride(21))), 21)
+
+    def test_the_generator_uses_it(self):
+        import inspect
+        from vantage.scripts import generate_toy_dataset as gen
+        self.assertIn('C.marker_stride(full)', inspect.getsource(gen))
 
 
 class RawValidatorHelpers(unittest.TestCase):
@@ -138,6 +200,33 @@ class FormatValidatorAndGrid(unittest.TestCase):
         out = os.path.join(self.tmp.name, 'bad.json')
         run_main(vf, ['--dataset-dir', bad, '--synthetic', '--skip-bench', '--only', 'F2', '--out', out])
         self.assertFalse(json.load(open(out))['summary']['F2'])
+
+    def test_f7_runs_on_a_dataset_of_a_single_short_episode(self):
+        # rng.choice(N, 200, replace=False) used to raise when the dataset has fewer than 200 frames
+        from vantage.scripts import validate_toy_format as vf
+        old = synthetic.LENGTH_A
+        synthetic.LENGTH_A = [12]
+        try:
+            eps = synthetic.write_synthetic_dataset(os.path.join(self.tmp.name, 'one_eps'), n_eps=1, seed=4, tasks=['SynthOne'])
+            one = os.path.join(self.tmp.name, 'one')
+            with redirect_stdout(io.StringIO()):
+                assemble.assemble_dataset(eps, one, do_decompress=True)
+        finally:
+            synthetic.LENGTH_A = old
+        ds = vf.DS(one)
+        self.assertLess(int(ds.h5['SynthOne']['ep_len'][:].sum()), 200)
+        res = vf.f7(ds, np.random.default_rng(0))
+        self.assertTrue(res['pass'], res); self.assertEqual(res['n_violations'], 0)
+        out = os.path.join(self.tmp.name, 'one.json')
+        run_main(vf, ['--dataset-dir', one, '--synthetic', '--skip-bench', '--only', 'F7', '--out', out])
+        self.assertTrue(json.load(open(out))['summary']['F7'])
+
+    def test_a_corrupted_decompressed_frame_is_still_caught_by_f7(self):
+        from vantage.scripts import validate_toy_format as vf
+        bad = os.path.join(self.tmp.name, 'bad7'); shutil.copytree(self.ds, bad)
+        path = os.path.join(bad, 'decomp', 'SynthOne', 'pixels_cam0.npy')
+        mm = np.load(path, mmap_mode='r+'); mm[:] = 255 - mm[:]; mm.flush(); del mm
+        self.assertFalse(vf.f7(vf.DS(bad), np.random.default_rng(0))['pass'])
 
     def test_missing_lewam_skips_the_adapter_check_instead_of_failing(self):
         from vantage.scripts import validate_toy_format as vf

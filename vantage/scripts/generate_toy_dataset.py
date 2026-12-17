@@ -3,7 +3,7 @@ together in ONE Isaac stage (task clones at grid offsets, K fixed cameras each, 
 
 usage: python -m vantage generate --ep 0 --tasks peg,bipeg,needlepick,regrasp,pickplace,rings,grape --out DIR [--k 10] [--markers] [--timing-only]
 Output per task: DIR/episodes/<task>/ep{ep:03d}.npz (format: vantage/docs/dataset.md, assembler input) and ep{ep:03d}.json (timing, camera log).
-`--markers` additionally renders a validation-only copy of the episode (same trajectory, emissive tool-tip markers, every 5th frame) to DIR/markers/.
+`--markers` additionally renders a validation-only copy of the episode (same trajectory, emissive tool-tip markers, every 5th frame; a shorter stride for short episodes, see `config.marker_stride`) to DIR/markers/.
 """
 import os, sys, json, time, argparse, tempfile, traceback
 os.environ.setdefault('OMP_NUM_THREADS', '1')
@@ -182,7 +182,7 @@ def main():
         sel = {}
         for mc in mclones:
             full = len(mc.ro.snap)
-            sel[mc.idx] = list(range(0, full, 5))
+            sel[mc.idx] = list(range(0, full, C.marker_stride(full)))
         import omni.replicator.core as rep
         res = {mc.idx: np.zeros((len(mc.cams), len(sel[mc.idx]), C.IMG, C.IMG, 3), np.uint8) for mc in mclones}
         segs = {mc.idx: np.zeros((len(mc.cams), len(sel[mc.idx]), C.IMG, C.IMG), np.int16) for mc in mclones}
