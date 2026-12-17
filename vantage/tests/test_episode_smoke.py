@@ -1,6 +1,7 @@
 """Episode-level smoke tests: run each shipped task's oracle once on seed 0 (CPU physics; GrapePeel needs CUDA).
 
-Slow (seconds to minutes per task) and dependent on the downloaded SurRoL task assets, so they run only when VANTAGE_SLOW=1:
+Slow and dependent on the downloaded SurRoL task assets, so they run only when VANTAGE_SLOW=1. Measured wall time of one episode (CPU, seed 0): rings 180 s,
+BiPeg 90 s, Peg 28 s, PickAndPlace 9 s, NeedleRegrasp 9 s, NeedlePickCentre 9 s (about 5.5 minutes together; Rule C on two tasks adds 45 s), GrapePeel about 140 s on a GPU:
     VANTAGE_SLOW=1 python -m unittest discover -s vantage/tests -p test_episode_smoke.py
 """
 import os
@@ -27,6 +28,20 @@ def cuda_available():
         return wp.is_cuda_available()
     except Exception:
         return False
+
+
+@unittest.skipUnless(assets_available(), 'SurRoL task assets are not downloaded (python -m scripts.fetch_surrol_assets)')
+class RegistryBudgets(unittest.TestCase):
+    """Fast (a few seconds): the registry's step budget is the environment's own, so `run_task` and the documented quick-start loop never
+    stop an oracle at the environment's default truncation (BiPeg used to be cut off at 50 steps and reported a failure)."""
+    def test_environment_budget_equals_the_registry_budget(self):
+        from vantage.tasks.registry import MAX_STEPS, make_task
+        for name in ('peg', 'bipeg', 'pickplace', 'needlepick', 'regrasp'):
+            run = make_task(name, 0)
+            try:
+                self.assertEqual((name, run.env.max_episode_steps), (name, MAX_STEPS[name]))
+            finally:
+                run.env.close()
 
 
 @unittest.skipUnless(SLOW, 'set VANTAGE_SLOW=1 to run episode-level smoke tests')

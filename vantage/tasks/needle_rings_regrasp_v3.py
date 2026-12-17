@@ -37,6 +37,20 @@ BETA_LEFT = np.deg2rad(-35.)   # left jaw axis tilted about the wire tangent so 
 LIFT_PRESENT = .085
 STEP_ANG = np.deg2rad(5.)
 HOOP_MARGIN_MIN = .03
+
+
+def handovers_ordered(hv):
+    """Two handovers, right -> left then left -> right, each with the receiver's weld formed before the giver let go."""
+    return bool(len(hv) >= 2 and hv[0]['from'] == 'right' and hv[0]['to'] == 'left' and hv[0].get('receiver_weld_present_before_release')
+                and hv[1]['from'] == 'left' and hv[1]['to'] == 'right' and hv[1].get('receiver_weld_present_before_release'))
+
+
+def v3_ok(holder, jaw_touch, arc_a_deg, dist, tip_up_deg, ordered, pull_done_step, hand2_margin, above, hold2, steady):
+    """One step of the NeedleRingsRegraspV3 predicate (pure): the right tool alone holds the needle by its blunt region, tip up, after the
+    two ordered handovers and the pull through the ring, with the hand-over contact clear of the hoop, the needle above the ring and steady."""
+    ok = (holder == 0 and jaw_touch[0] and not jaw_touch[1] and arc_a_deg >= BLUNT_MIN_A and dist <= GRASP_DIST_MAX and
+          tip_up_deg <= TIP_UP_MAX_DEG and ordered and pull_done_step is not None and (hand2_margin or 0) >= HOOP_MARGIN_MIN and above > .01 and hold2 >= 0)
+    return bool(ok and steady)
 RING_T = .0076
 # Receiver transit via-points, only for the two rings on the left tool's side (rings 8, 9, 11, 12 and the default keep the straight transit).
 # scalar = back off that far along the receiver's jaw axis behind the pre-grasp; vector = world offset from the pre-grasp
@@ -186,14 +200,11 @@ class NeedleRingsRegraspV3(NeedleRingsRegraspV2):
         if len(self.handovers) >= 1 and v['hand2_margin'] is None and set(obs['welds']) == {0, 1}:   # handover 2 contact point: the moment the right tool's weld forms
             tip = self.robot.link_pose('psm_tool_tip_link')[:3]; v['hand2_margin'] = float(tip[2] - (rc[2] + RING_OUTER_R)); v['hand2_contact_point'] = tip.tolist()
         m = self._m; h0 = obs['holder']; a0 = m['arms'][0]; hv = self.handovers
-        ordered = (len(hv) >= 2 and hv[0]['from'] == 'right' and hv[0]['to'] == 'left' and hv[0].get('receiver_weld_present_before_release')
-                   and hv[1]['from'] == 'left' and hv[1]['to'] == 'right' and hv[1].get('receiver_weld_present_before_release'))
+        ordered = handovers_ordered(hv)
         above = float(np.min(pts[:, 2]) - (rc[2] + RING_OUTER_R))
         v['min_arc_z_end'] = above
-        ok = (h0 == 0 and obs['jaw_touch'][0] and not obs['jaw_touch'][1] and a0['arc_a_deg'] >= BLUNT_MIN_A and a0['dist'] <= GRASP_DIST_MAX and
-              m['tip_up_deg'] <= TIP_UP_MAX_DEG and ordered and v['pull_done_step'] is not None and (v['hand2_margin'] or 0) >= HOOP_MARGIN_MIN and above > .01 and self._hold2 >= 0)
         steady = self._prev_c3 is not None and float(np.linalg.norm(c - self._prev_c3)) < STEADY_MAX; self._prev_c3 = c
-        ok = ok and steady
+        ok = v3_ok(h0, obs['jaw_touch'], a0['arc_a_deg'], a0['dist'], m['tip_up_deg'], ordered, v['pull_done_step'], v['hand2_margin'], above, self._hold2, steady)
         self._hold3 = self._hold3 + 1 if ok else 0
         info.update({'v3_predicate_now': bool(ok), 'v3_parts': {'right_holds': h0 == 0, 'right_jaws': bool(obs['jaw_touch'][0]), 'left_clear': not obs['jaw_touch'][1], 'blunt': a0['arc_a_deg'] >= BLUNT_MIN_A,
                      'near': a0['dist'] <= GRASP_DIST_MAX, 'tip_up': m['tip_up_deg'] <= TIP_UP_MAX_DEG, 'ordered': bool(ordered), 'pulled': v['pull_done_step'] is not None,

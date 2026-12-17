@@ -84,6 +84,17 @@ def project_out_of_boxes(X, boxes, r, skip=None):
     return moved
 
 
+def strip_ok(lifted_area_frac, tool_holds_strip, grape_disp, intact, area_frac, disp_max):
+    """One action of the GrapePeel predicate (pure): enough of the strip detached and lifted, the tool holds it, the grape stays put, nothing flew off."""
+    return bool(lifted_area_frac >= area_frac and tool_holds_strip and grape_disp <= disp_max and intact)
+
+
+def latch(hold, ok, latched, hold_actions):
+    """Consecutive-action hold counter with a success latch: once `hold_actions` successes in a row were seen, success stays true."""
+    hold = hold + 1 if ok else 0
+    return hold, bool(latched or hold >= hold_actions)
+
+
 class _PairSoftEnv:
     """Self-contained two-PSM + VBD soft-body coupling (copied from the cloth-task coupling so that this task stands alone)."""
     SCALING = S
@@ -773,10 +784,8 @@ class GrapePeel(_PairSoftEnv):
         tool_ok = bool(att is not None and np.linalg.norm(fp[np.asarray(att['ids']) - self.flap_start].mean(0) - self.tip_pos(0)) < 0.02)
         disp = float(np.linalg.norm(gp.mean(0) - self.grape_c0))
         intact = bool(np.linalg.norm(fp - self.gC, axis=1).max() < 0.35)
-        ok = bool(frac >= self.AREA_FRAC and tool_ok and disp <= self.GRAPE_DISP_MAX and intact)
-        self._hold = self._hold + 1 if ok else 0
-        if self._hold >= self.HOLD_ACTIONS:
-            self.success_latched = True
+        ok = strip_ok(frac, tool_ok, disp, intact, self.AREA_FRAC, self.GRAPE_DISP_MAX)
+        self._hold, self.success_latched = latch(self._hold, ok, self.success_latched, self.HOLD_ACTIONS)
         return dict(success=self.success_latched, now=ok, tear_fraction=self.tear_fraction(), finite=True, lifted_area_frac=frac, detached_area_frac=detached,
                     tool_holds_strip=tool_ok, grape_disp=disp, front_rows=self.front_rows(), welds_left=int(self.weld_on.sum()),
                     max_edge_stretch=float(self.stat['max_stretch']), min_flap_sdf_mm=float(h.min() * 1000))

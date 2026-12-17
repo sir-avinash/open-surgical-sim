@@ -44,6 +44,16 @@ def needle_mesh():
     return _MESH
 
 
+def centre_ok(held, com_h, low_h, px_err, tip_up_deg):
+    """One step of the NeedlePickCentre predicate (pure): held, lifted, centred in the camera image and tip up."""
+    return bool(held and com_h >= MIN_COM_H and low_h >= MIN_LOW_H and px_err <= MAX_PIXEL and tip_up_deg <= MAX_TIP_UP_DEG)
+
+
+def hold_count(hold, ok):
+    """Consecutive-step counter shared by the hold-based predicates: reset on a failing step."""
+    return hold + 1 if ok else 0
+
+
 def arc_point(theta_deg):
     t = np.deg2rad(theta_deg)
     return np.array([R_ARC * np.cos(t), R_ARC * np.sin(t), 0.])
@@ -157,13 +167,12 @@ class NeedlePickCentre(NeedlePickContact):
         m = dict(com_h=float(n.com[2] - self.pad_top), low_h=float(n.verts[:, 2].min() - self.pad_top),
                  px_err=float(np.linalg.norm(px[0] - [IMG_W / 2, IMG_H / 2])), tip_up_deg=up,
                  tip_vs_toward_jaw_deg=away_deg, held=bool(self._activated >= 0), com_px=px[0].tolist())
-        m['ok'] = bool(m['held'] and m['com_h'] >= MIN_COM_H and m['low_h'] >= MIN_LOW_H and m['px_err'] <= MAX_PIXEL
-                       and up <= MAX_TIP_UP_DEG)
+        m['ok'] = centre_ok(m['held'], m['com_h'], m['low_h'], m['px_err'], up)
         return m
 
     def _is_success(self, achieved, desired):
         m = self.metrics(); self._last = m
-        self._hold = self._hold + 1 if m['ok'] else 0
+        self._hold = hold_count(self._hold, m['ok'])
         return float(self._hold >= HOLD_STEPS)
 
     def step(self, action):

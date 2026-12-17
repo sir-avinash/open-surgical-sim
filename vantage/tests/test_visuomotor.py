@@ -1,6 +1,6 @@
 """Vision-only controller: input contract, process isolation, stereo geometry and perception on synthetic frames.
 
-Replay of a recorded observation stream runs only when VM_STREAM points at one (a directory holding stream.pkl)."""
+Replay: a short synthetic observation stream is built on the fly (no simulator); VM_STREAM=<dir holding stream.pkl> replays a real recording as well."""
 import ast
 import os
 import pickle
@@ -79,20 +79,85 @@ class BlindController(unittest.TestCase):
 STREAM = os.environ.get('VM_STREAM', '')
 
 
-@unittest.skipUnless(os.path.exists(os.path.join(STREAM, 'stream.pkl')), 'set VM_STREAM to a recorded observation stream')
+def load(path):
+    with open(path, 'rb') as fh:
+        return pickle.load(fh)
+
+
+def replay(rec, root):
+    """Feed a recorded observation stream (the format `vm_run --record` writes) to a fresh controller process; return the first mismatch or None."""
+    proc = ControllerProcess([rig.Camera(*c) for c in rec['cameras']], inject_pick_offset=rec['inject_pick_offset'])
+    problem = None
+    for i, step in enumerate(rec['steps']):
+        images = None
+        if step['images']:
+            z = np.load(os.path.join(root, step['images']))
+            images = [z['L'], z['R']]
+        cmd = proc.step(step['eef'], step['jaw'], images)
+        if (cmd['stage'], cmd['want_images']) != (step['stage'], step['want_images']) or not np.allclose(cmd['action'], step['action']):
+            problem = i
+            break
+    end = proc.finish()
+    return problem, end
+
+
+def synthetic_stream(root, steps=8, seed=0):
+    """Record a short observation stream without a simulator: fixed-seed jittered tool poses and a synthetic stereo scene (a red ball on black,
+    drawn through the rig's cameras). The controller's own replies decide which steps carry images, as in `vm_run`. Written in the
+    `vm_run --record` layout (root/seed0/stream.pkl, root/seed0/NNNN.npz); returns the seed directory."""
+    rng = np.random.default_rng(seed)
+    cams = rig.stereo_rig()
+    images = ball_images(cams, np.array([2.7, .05, 3.55]))
+    os.makedirs(os.path.join(root, 'seed0'))
+    proc = ControllerProcess(cams)
+    stream, want = [], True
+    for step in range(1, steps + 1):
+        eef = [np.r_[2.5 + .01 * rng.standard_normal(), .2, 3.7, 0, 0, 0, 1.], np.r_[2.5, -.2 + .01 * rng.standard_normal(), 3.7, 0, 0, 0, 1.]]
+        jaw = [0., 0.]
+        name = None
+        if want:
+            name = f'seed0/{step:04d}.npz'
+            np.savez_compressed(os.path.join(root, name), L=images[0], R=images[1])
+        cmd = proc.step(eef, jaw, images if want else None)
+        stream.append({'eef': eef, 'jaw': jaw, 'images': name, 'action': cmd['action'], 'pose': cmd['pose'], 'stage': cmd['stage'],
+                       'want_images': cmd['want_images']})
+        want = cmd['want_images']
+        if cmd['status'] != 'running':
+            break
+    proc.finish()
+    with open(os.path.join(root, 'seed0', 'stream.pkl'), 'wb') as fh:
+        pickle.dump({'cameras': [(c.eye, c.R, c.f, c.width, c.height) for c in cams], 'inject_pick_offset': 0., 'steps': stream}, fh)
+    return os.path.join(root, 'seed0')
+
+
 class Replay(unittest.TestCase):
-    def test_commands_are_a_function_of_the_observation_stream(self):
-        rec = pickle.load(open(os.path.join(STREAM, 'stream.pkl'), 'rb'))
-        proc = ControllerProcess([rig.Camera(*c) for c in rec['cameras']], inject_pick_offset=rec['inject_pick_offset'])
-        for i, step in enumerate(rec['steps']):
-            images = None
-            if step['images']:
-                z = np.load(os.path.join(os.path.dirname(STREAM), step['images']))
-                images = [z['L'], z['R']]
-            cmd = proc.step(step['eef'], step['jaw'], images)
-            self.assertEqual((cmd['stage'], cmd['want_images']), (step['stage'], step['want_images']), i)
-            self.assertTrue(np.allclose(cmd['action'], step['action']), i)
-        end = proc.finish()
+    """Commands are a function of the observation stream alone: replaying a recorded stream through a fresh controller process reproduces them.
+    Always runs on a short synthetic stream built here; VM_STREAM=<dir with stream.pkl> adds a replay of a real recording (from `vm_run --record`)."""
+
+    def test_synthetic_stream_replays_identically(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            seed_dir = synthetic_stream(root)
+            rec = load(os.path.join(seed_dir, 'stream.pkl'))
+            self.assertGreaterEqual(len(rec['steps']), 2)
+            self.assertTrue(rec['steps'][0]['images'] and rec['steps'][0]['want_images'] is not None)
+            problem, end = replay(rec, root)
+            self.assertIsNone(problem)
+            self.assertEqual((end['violations'], end['forbidden_loaded']), ([], []))
+
+    def test_a_perturbed_stream_is_detected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            rec = load(os.path.join(synthetic_stream(root), 'stream.pkl'))
+            rec['steps'][0]['action'] = np.asarray(rec['steps'][0]['action']) + .5          # a recording that does not match the controller
+            problem, _ = replay(rec, root)
+            self.assertEqual(problem, 0)
+
+    @unittest.skipUnless(os.path.exists(os.path.join(STREAM, 'stream.pkl')), 'set VM_STREAM to a recorded observation stream')
+    def test_recorded_stream_replays_identically(self):
+        rec = load(os.path.join(STREAM, 'stream.pkl'))
+        problem, end = replay(rec, os.path.dirname(STREAM))
+        self.assertIsNone(problem)
         self.assertEqual((end['violations'], end['forbidden_loaded']), ([], []))
 
 

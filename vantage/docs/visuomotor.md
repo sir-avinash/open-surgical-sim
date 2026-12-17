@@ -43,7 +43,9 @@ python -m vantage visuomotor --seeds 300-302 --env-kw '{"target_ring": 7}' --out
 `vm_run` is the only place ground truth is read: it scores each run with the unchanged NeedleRingsRegraspV3 predicate and additionally
 requires the wire to have been through the target ring, zero tool-tool contact and zero needle-ring penetration. `--record` writes the
 exact observation stream; replaying it through a fresh controller process reproduces every command, because the commands are a function
-of the stream alone (`VM_STREAM=rec/seed0 python -m unittest discover -s vantage/tests -p test_visuomotor.py`).
+of the stream alone. The test suite checks this on every run with a short synthetic stream it builds itself (a red ball drawn through the
+stereo rig, jittered tool poses; no simulator), and `VM_STREAM=rec/seed0 python -m unittest discover -s vantage/tests -p test_visuomotor.py`
+replays a real recording as well.
 
 ## What was measured
 
@@ -62,5 +64,5 @@ controller was not run on the viewpoint-varied dataset images.
 
 `vantage/tests/test_visuomotor.py`: the import and sandbox contract, a blind controller (black images) stopping without acting, the stereo
 rig (projection, rays, triangulation, disparity), the needle arc priors, ball detection, colour rules, needle fitting from a synthetic mask
-(under 1 mm real, 3 degrees), arc presence scoring, held-needle transforms, grasp frames and the controller's interface. Not covered: a full
-episode (needs Isaac Sim) and ring detection on rendered frames.
+(under 1 mm real, 3 degrees), arc presence scoring, held-needle transforms, grasp frames and the controller's interface, and the replay of an observation stream through a fresh controller process (a synthetic stream always, a real
+recording with `VM_STREAM`). Not covered: a full episode (needs Isaac Sim) and ring detection on rendered frames.

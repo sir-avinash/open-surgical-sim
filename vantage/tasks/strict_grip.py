@@ -33,6 +33,31 @@ def jaw_strict(model, data, obj_native, jaw_natives, tol=GEO_TOL):
     return [j in touched for j in jaw_natives]
 
 
+def may_form(weld_cap, grip_cmd, requirement_met, strict_flags):
+    """Peg: a weld may be created when welds are enabled, the jaw command is closing, the lift requirement is met and both jaws are in strict contact."""
+    return bool(weld_cap > 0 and grip_cmd < 0 and requirement_met and all(strict_flags))
+
+
+def bipeg_ready(grip, requirement_met, strict_flags):
+    """BiPeg: one arm is ready to form a weld this action (closing, lift requirement met, both jaws strict)."""
+    return bool(grip < 0 and requirement_met and all(strict_flags))
+
+
+def next_dwell(dwell, ready):
+    """Consecutive-action counter of ready actions (formation dwell); any non-ready action resets it."""
+    return dwell + 1 if ready else 0
+
+
+def bipeg_forms(has_weld, weld_cap, ready, dwell, form_dwell):
+    """BiPeg: create the weld of an arm that has none, once it was ready for `form_dwell` consecutive actions (welds enabled)."""
+    return bool((not has_weld) and weld_cap > 0 and ready and dwell >= form_dwell)
+
+
+def gate_height(height, attached, strict_flags):
+    """PickAndPlace: an object that is not attached yet counts as lifted (eligible to attach) only with both jaws in strict contact."""
+    return height if attached or all(strict_flags) else -np.inf
+
+
 class StrictGripWeld(BoundedWeld):
     """BoundedWeld that checks strict two-jaw contact on every solve (tick) and drops itself when it is lost."""
 
@@ -104,8 +129,7 @@ def make_peg(seed, weld_cap=20., grace=GRACE):
                 self._contact_constraint = None
                 c = None
             if c is None:
-                if (self.weld_cap > 0 and self._grip_cmd < 0 and self._meet_contact_constraint_requirement()
-                        and all(self._strict())):
+                if may_form(self.weld_cap, self._grip_cmd, self._meet_contact_constraint_requirement(), self._strict()):
                     w = StrictGripWeld(self.robot, self.robot.bodies['psm_tool_yaw_link'], self.needle_bodies['baseLink'],
                                        self._needle_native, self._jaw_native, max_force=self.weld_cap, grace=self.grace)
                     self._contact_constraint = w
@@ -174,9 +198,9 @@ def make_bipeg(seed, weld_cap=20., grace=GRACE, form_dwell=1):
                     self.weld_log.append(dict(arm=arm, **w.summary(), why='contact_lost', created_step=getattr(w, 'created_step', None), ended_step=self.elapsed_steps))
                     self.welds.pop(arm)
                     w = None
-                ready = self._grip[arm] < 0 and self._meet_contact_constraint_requirement() and all(self._strict(arm))
-                self._dwell[arm] = self._dwell[arm] + 1 if ready else 0     # consecutive actions with both jaws strict (formation dwell)
-                if w is None and self.weld_cap > 0 and ready and self._dwell[arm] >= self.form_dwell:
+                ready = bipeg_ready(self._grip[arm], self._meet_contact_constraint_requirement(), self._strict(arm))
+                self._dwell[arm] = next_dwell(self._dwell[arm], ready)     # consecutive actions with both jaws strict (formation dwell)
+                if bipeg_forms(w is not None, self.weld_cap, ready, self._dwell[arm], self.form_dwell):
                     parent = self.robot.bodies[self.pair.prefixes[arm] + '_tool_yaw_link']
                     w = StrictGripWeld(self.robot, parent, self.needle_bodies['baseLink'], self._needle_native, self._jaws[arm],
                                        max_force=self.weld_cap, grace=self.grace)
@@ -231,8 +255,8 @@ def make_pickplace(seed, weld_cap=20., grace=GRACE):
                     live[i] = w is not None and w.active
                     if w is not None and not w.active:
                         self.weld_log.append(dict(object=i, **w.summary(), why='contact_lost'))
-                elif not all(self._strict(i)):
-                    heights[i] = -np.inf               # not eligible to attach without both jaws in strict contact
+                else:
+                    heights[i] = gate_height(heights[i], False, self._strict(i))      # not eligible to attach without both jaws in strict contact
             grip = None if self._current_action is None else self._current_action[4]
             att.update(heights, live, grip, blocked=self.block_gripper)
 

@@ -104,6 +104,41 @@ class WeldGate(unittest.TestCase):
         self.assertEqual(calls, [('M', 'D', 5, [6, 7])])
 
 
+class FormationDecisions(unittest.TestCase):
+    """When a weld may be created: the pure decisions of the three strict environments (the physics that feeds them is not involved)."""
+    def test_peg_needs_every_condition(self):
+        ok = dict(weld_cap=10., grip_cmd=-.5, requirement_met=True, strict_flags=[True, True])
+        self.assertTrue(sg.may_form(**ok))
+        self.assertFalse(sg.may_form(**{**ok, 'weld_cap': 0.}))             # cap 0: friction only, never a weld
+        self.assertFalse(sg.may_form(**{**ok, 'grip_cmd': 0.}))             # jaws not closing (strictly negative command)
+        self.assertFalse(sg.may_form(**{**ok, 'grip_cmd': .5}))
+        self.assertFalse(sg.may_form(**{**ok, 'requirement_met': False}))   # object not lifted yet
+        self.assertFalse(sg.may_form(**{**ok, 'strict_flags': [True, False]}))
+        self.assertFalse(sg.may_form(**{**ok, 'strict_flags': [False, False]}))
+
+    def test_bipeg_ready_and_dwell(self):
+        self.assertTrue(sg.bipeg_ready(-.5, True, [True, True]))
+        self.assertFalse(sg.bipeg_ready(0., True, [True, True])); self.assertFalse(sg.bipeg_ready(-.5, False, [True, True]))
+        self.assertFalse(sg.bipeg_ready(-.5, True, [True, False]))
+        d = 0
+        for ready in (True, True, False, True):
+            d = sg.next_dwell(d, ready)
+        self.assertEqual(d, 1)
+
+    def test_bipeg_forms_only_after_the_dwell_and_never_over_an_existing_weld(self):
+        for dwell, form_dwell, expect in ((2, 3, False), (3, 3, True), (4, 3, True), (1, 1, True), (0, 1, False)):
+            self.assertEqual(sg.bipeg_forms(False, 10., True, dwell, form_dwell), expect, (dwell, form_dwell))
+        self.assertFalse(sg.bipeg_forms(True, 10., True, 9, 3))             # an arm that already holds a weld
+        self.assertFalse(sg.bipeg_forms(False, 0., True, 9, 3))             # cap 0
+        self.assertFalse(sg.bipeg_forms(False, 10., False, 9, 3))           # not ready this action
+
+    def test_pickplace_object_is_eligible_only_with_both_jaws_or_when_already_attached(self):
+        self.assertEqual(sg.gate_height(.07, False, [True, True]), .07)
+        self.assertEqual(sg.gate_height(.07, False, [True, False]), -np.inf)
+        self.assertEqual(sg.gate_height(.07, False, [False, False]), -np.inf)
+        self.assertEqual(sg.gate_height(.07, True, [False, False]), .07)
+
+
 class Factories(unittest.TestCase):
     def test_factories_exist_and_name_the_three_strict_tasks(self):
         for name in ('make_peg', 'make_bipeg', 'make_pickplace'):

@@ -70,6 +70,7 @@ def make_task(name, seed=0, *, strict=True, cap=10., target_ring=None):
                 from surgical_sim.envs import make
                 env = make('PickAndPlaceRL-v0', seed=seed, allow_experimental=True, source='dev')
             pol = GentlePickAndPlaceOracle(); fin = lambda info: pol.phase == 'done'
+        env.max_episode_steps = MAX_STEPS[name]      # the environments truncate earlier by default (50 steps), before the oracle has finished
         run = TaskRun(name, env, None, MAX_STEPS[name], fin, seed)
         run.policy = lambda obs: pol(env, obs)
         run.state['oracle'] = pol

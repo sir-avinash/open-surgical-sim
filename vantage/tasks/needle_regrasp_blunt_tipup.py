@@ -53,6 +53,24 @@ STAGE_Z = 3.76          # scaled metres, world z of the arc centre at the handov
 JAW_OFFSET = .0075      # jaw tip link sits this far past the wire along the insertion axis (-x world)
 
 
+def handover_ok(holds, activated_arm, tool2_jaws, tool1_jaws, arc_a_deg, dist, tip_up_deg, tip_above_blunt, ordered, steady):
+    """One step of the NeedleRegraspBluntTipUp predicate (pure). `tool2_jaws` / `tool1_jaws`: per-jaw contact flags of the two tools."""
+    ok = (holds and activated_arm == 1 and all(tool2_jaws) and not any(tool1_jaws)
+          and arc_a_deg >= BLUNT_MIN_A and dist <= GRASP_DIST_MAX and tip_up_deg <= TIP_UP_MAX_DEG and tip_above_blunt >= TIP_ABOVE_BLUNT_MIN and ordered)
+    return bool(ok and steady)
+
+
+def handover_ordered(grasp_events):
+    """Event order of the handover: tool 1 released and tool 2 took the needle (contact_activation or stabilize)."""
+    return (any(e['event'] == 'release' and e['arm'] == 0 for e in grasp_events)
+            and any(e['event'] in ('contact_activation', 'stabilize') and e['arm'] == 1 for e in grasp_events))
+
+
+def is_steady(centre, previous, limit=None):
+    """The needle centre moved less than `limit` (default STEADY_MAX) since the previous step; False without a previous step."""
+    return previous is not None and float(np.linalg.norm(np.asarray(centre) - np.asarray(previous))) < (STEADY_MAX if limit is None else limit)
+
+
 def arc_local(a_deg, scale=1.):
     a = np.deg2rad(a_deg)
     return np.array([CENTER_X - R_NEEDLE * np.cos(a), R_NEEDLE * np.sin(a), 0.]) * scale
@@ -199,11 +217,10 @@ class NeedleRegraspBluntTipUp(NeedleRegraspOriented):
 
     def _is_success(self, achieved, desired):
         m = self.measure(); a2, a1 = m['arms'][1], m['arms'][0]
-        ordered = any(e['event'] == 'release' and e['arm'] == 0 for e in self.grasp_events) and any(e['event'] in ('contact_activation', 'stabilize') and e['arm'] == 1 for e in self.grasp_events)
-        ok = (a2['holds'] and self._activated == 1 and all(self.jaw_contacts(1)) and not any(self.jaw_contacts(0))
-              and a2['arc_a_deg'] >= BLUNT_MIN_A and a2['dist'] <= GRASP_DIST_MAX and m['tip_up_deg'] <= TIP_UP_MAX_DEG and m['tip_above_blunt'] >= TIP_ABOVE_BLUNT_MIN and ordered)
-        c = self.needle_pose()[0]; steady = getattr(self, '_prev_c', None) is not None and float(np.linalg.norm(c - self._prev_c)) < STEADY_MAX; self._prev_c = c
-        ok = ok and steady
+        ordered = handover_ordered(self.grasp_events)
+        c = self.needle_pose()[0]; steady = is_steady(c, getattr(self, '_prev_c', None)); self._prev_c = c
+        ok = handover_ok(a2['holds'], self._activated, self.jaw_contacts(1), self.jaw_contacts(0), a2['arc_a_deg'], a2['dist'], m['tip_up_deg'],
+                         m['tip_above_blunt'], ordered, steady)
         self._hold = self._hold + 1 if ok else 0
         return bool(self._hold >= HOLD_STEPS)
 
