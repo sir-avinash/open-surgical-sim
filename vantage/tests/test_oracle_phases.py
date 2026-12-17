@@ -667,6 +667,7 @@ class NeedlePickOracle(unittest.TestCase):
         G, Gn, er = self.o._grasp(self.needle); self.G = G
         g = self.o._eef_for(G, np.eye(3)).copy(); g[2] = .3 + nc.TIP_CLEARANCE + nc.JAW_LEN
         self.grasp = g; self.pre = g + [0, 0, nc.STANDOFF_FLAT]
+        self.hold = self.G - np.array([0., nc.JAW_LEN, 0.])          # eef whose jaw-tip centre sits on the grasp point (the stub's jaw axis is y)
 
     def act(self, eef=None, quat=None):
         if eef is not None: self.pose[:3] = eef
@@ -699,11 +700,11 @@ class NeedlePickOracle(unittest.TestCase):
 
     def test_close_to_lift_needs_activation_and_two_closing_steps(self):
         self.to_close(); self.env._activated = 0
-        self.assertEqual(self.o.steps, 1); self.act(self.grasp); self.assertEqual(self.o.phase, 'lift')
+        self.assertEqual(self.o.steps, 1); self.act(self.hold); self.assertEqual(self.o.phase, 'lift')
 
     def test_lift_commands_rise_with_the_jaws_closed_until_the_weld_and_height_are_there(self):
-        self.to_close(); self.env._activated = 0; self.act(self.grasp)
-        a = self.act(self.grasp); self.assertEqual(self.o.phase, 'lift'); self.assertGreater(a[2], 0); self.assertEqual(a[4], -.5)
+        self.to_close(); self.env._activated = 0; self.act(self.hold)
+        a = self.act(self.hold); self.assertEqual(self.o.phase, 'lift'); self.assertGreater(a[2], 0); self.assertEqual(a[4], -.5)
         self.env._contact_constraint = object()                                                # weld exists, needle still low
         self.act(self.grasp + [0, 0, .05]); self.assertEqual(self.o.phase, 'lift')
         self.needle.C = np.array([2.8, 0., .3 + self.nc.LIFT_G - .001]); G, _, _ = self.o._grasp(self.needle)
@@ -712,9 +713,18 @@ class NeedlePickOracle(unittest.TestCase):
         self.act(self.grasp + [0, 0, .05]); self.assertEqual(self.o.phase, 'carry'); self.assertEqual(len(self.replans), 1)
 
     def test_lift_without_the_weld_never_enters_carry(self):
-        self.to_close(); self.env._activated = 0; self.act(self.grasp)
+        self.to_close(); self.env._activated = 0; self.act(self.hold)
         self.needle.C = np.array([2.8, 0., 2.]); self.env._contact_constraint = None
-        self.act(self.grasp + [0, 0, .05]); self.assertEqual(self.o.phase, 'lift')
+        self.act(self.grasp + [0, 0, .05]); self.assertNotEqual(self.o.phase, 'carry')
+
+    def test_needle_that_slips_out_before_the_weld_exists_is_regrasped(self):
+        """Regression: with the activation still set but no weld, a needle that fell out of the jaws left the oracle lifting for the rest of the episode."""
+        self.to_close(); self.env._activated = 0; self.act(self.hold)
+        self.assertEqual(self.o.phase, 'lift'); self.assertIsNone(self.env._contact_constraint)
+        self.pose[:3] = self.G + [0., 0., .2]                                                  # the jaws rose, the needle stayed
+        a = self.o.act({}); self.assertEqual(self.o.phase, 'above'); self.assertEqual(a[4], .5)    # open: the env releases the stale activation
+        self.env._contact_constraint = object(); self.o.phase = 'lift'; self.o.rel = np.eye(3); self.o.lift_R = np.eye(3); self.o.lift_pos = self.grasp.copy()
+        self.o.act({}); self.assertEqual(self.o.phase, 'lift')                                 # a held (welded) needle is never counted as lost
 
     def test_needle_lost_during_lift_or_carry_returns_to_above(self):
         for ph in ('lift', 'carry'):
