@@ -181,7 +181,9 @@ class CentreOracle:
             elif self.steps > 6: ph = 'above'
         if ph == 'lift':
             g = -.5
-            lost = env._activated < 0 and np.linalg.norm(tip_ctr - G) > .03
+            # lost: the jaws no longer hold the needle. Before the weld exists `_activated` stays set after the needle slips out (only a release clears it), so the missing weld counts as well; the
+            # jaw-opening command of 'above' then releases the stale activation and the grasp is retried.
+            lost = (env._activated < 0 or env._contact_constraint is None) and np.linalg.norm(tip_ctr - G) > .03
             if lost: ph = 'above'; self.rel = None
             else:
                 tgt = np.r_[eef[:2], eef[2] + (.1 if (self.LIFT_CMD is None or self.kind != 'flat' or env._contact_constraint is not None) else self.LIFT_CMD * .05 / GAIN)]
