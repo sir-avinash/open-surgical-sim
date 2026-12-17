@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "open-surgical-sim", "numpy", "scipy", "gymnasium", "newton", "warp-lang",
-    "h5py", "pyarrow", "pandas", "Pillow", "opencv-python-headless", "mujoco", "psutil", "hdf5plugin",
+    "Pillow", "opencv-python-headless", "mujoco",
 ]
 
 [project.optional-dependencies]

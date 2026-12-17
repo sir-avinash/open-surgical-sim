@@ -15,8 +15,8 @@ python -m scripts.fetch_surrol_assets
 python -m vantage --help
 ```
 
-The root `pyproject.toml` installs `open-surgical-sim` alone. `vantage/pyproject.toml` (`vantage-wam`) depends on it and on `h5py`, `pyarrow`,
-`pandas`, `Pillow`, `opencv-python-headless`, `mujoco`, `psutil`, `hdf5plugin`, `numpy` and `scipy`; `torch` is an optional extra
+The root `pyproject.toml` installs `open-surgical-sim` alone. `vantage/pyproject.toml` (`vantage-wam`) depends on it and on `gymnasium`, `newton`, `warp-lang`,
+`Pillow`, `opencv-python-headless`, `mujoco`, `numpy` and `scipy`; `torch` is an optional extra
 (`pip install -e "vantage[torch]"`). You install Isaac Sim 6.0.1 yourself for rendering and video; the physics of the rigid tasks runs on the CPU.
 
 ## Layout
