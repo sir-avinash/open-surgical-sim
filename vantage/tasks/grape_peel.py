@@ -8,7 +8,7 @@ MODEL (read before quoting results):
   the strip boundary is cut in advance (it is a separate mesh); the rest of the skin is a render-only shell.
   The flap is held on the grape by breakable welds: every flap particle outside the pull tab is snapped back to an anchor that
   follows the grape surface; a weld breaks permanently when an edge to a free neighbour is stretched past STRETCH_BREAK times its
-  rest length (stretch-ratio criterion, idea from i4h-physics-simulation stretch_breaking.py, Apache-2.0, re-implemented here).
+  rest length (stretch-ratio criterion from i4h-physics-simulation stretch_breaking.py, Apache-2.0; evaluated by surgical_sim.softbody.stretch_break, adapted from it).
 * Cloth-vs-grape contact uses an invisible static ELLIPSOID proxy shape slightly inside the grape surface (Newton VBD has no
   cloth-vs-tetrahedron contact). The proxy collides with flap particles only (never with the tools in the rigid solver).
 * Coupling is one-way (tool poses -> soft bodies), as the other soft-body coupling here. The right tool holds the pull tab with a weld-assisted
@@ -24,7 +24,28 @@ import newton
 from scipy.spatial.transform import Rotation
 from surgical_sim.robots.psm_pair import PsmPair
 from surgical_sim.backends.coupled_motor import CoupledContactMotor
+from surgical_sim.softbody.stretch_break import measure_and_break
 from vantage.rendering.presentation import boundary_faces
+
+class _EdgeStretch:
+    """Edge length / rest length and the over-threshold mask, from the stretch-break kernel (surgical_sim.softbody.stretch_break) with one
+    edge per element. It runs on the CPU device because the flap positions are already host arrays; on that device its ratios are
+    bit-identical to the NumPy expression it replaces (the CUDA device differs in the last bit through fused multiply-add)."""
+
+    def __init__(self, edges, rest, threshold):
+        n = len(edges)
+        self.rest_ref, self.threshold = rest, float(threshold)
+        self.edges = wp.array(np.asarray(edges, np.int32), dtype=wp.vec2i, device='cpu')
+        self.element_edges = wp.array(np.arange(n, dtype=np.int32)[:, None], dtype=wp.int32, device='cpu')
+        self.rest = wp.array(np.asarray(rest, np.float32), dtype=wp.float32, device='cpu')
+        self.active = wp.empty(n, dtype=wp.int32, device='cpu')
+
+    def __call__(self, flap_positions):
+        positions = wp.array(np.ascontiguousarray(flap_positions, np.float32), dtype=wp.vec3, device='cpu')
+        self.active.fill_(1)
+        ratio, _ = measure_and_break(positions, self.edges, self.element_edges, self.rest, self.active, self.threshold)
+        return ratio.numpy(), self.active.numpy() == 0
+
 
 S = 5.0
 wrap = lambda a: (a + np.pi) % (2 * np.pi) - np.pi
@@ -629,12 +650,15 @@ class GrapePeel(_PairSoftEnv):
         """After a VBD substep: break welds whose edge to a free neighbour is over-stretched, snap the rest back to their anchors."""
         fp = pq[self.flap_ids]
         e = self.flap_edges
-        ratio = np.linalg.norm(fp[e[:, 0]] - fp[e[:, 1]], axis=1) / self.flap_edge_rest
+        stretch = getattr(self, '_edge_stretch', None)
+        if stretch is None or stretch.rest_ref is not self.flap_edge_rest or stretch.threshold != self.STRETCH_BREAK:
+            stretch = self._edge_stretch = _EdgeStretch(e, self.flap_edge_rest, self.STRETCH_BREAK)
+        ratio, over = stretch(fp)
         free = ~self.weld_on | self._pinned_mask()[self.flap_ids]
         self.stat['max_stretch'] = max(self.stat['max_stretch'], float(ratio.max()))
         # edge (i, j) with j free and i welded, stretched: break i
         for u, v in ((0, 1), (1, 0)):
-            sel = ((ratio > self.STRETCH_BREAK) & free[e[:, v]] & self.weld_on[e[:, u]] & ~self._pinned_mask()[self.flap_ids][e[:, u]]
+            sel = (over & free[e[:, v]] & self.weld_on[e[:, u]] & ~self._pinned_mask()[self.flap_ids][e[:, u]]
                    & ~self.seam_on[e[:, u]])
             br = e[sel, u]
             if len(br):
