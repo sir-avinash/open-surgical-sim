@@ -79,6 +79,20 @@ class DocsEntryPointTests(unittest.TestCase):
                 else:
                     self.assertIn(parts[-1], known, f'{package}: {token}')
 
+    def test_stretch_break_snippet_runs_and_prints_what_the_docs_say(self):
+        import contextlib
+        import io
+        text = (ROOT / 'docs/architecture.md').read_text()
+        block = next(b for b in blocks(text) if 'stretch_break' in b)
+        import warp as wp
+        wp.config.quiet = True
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(compile(block, 'architecture.md', 'exec'), {})
+        printed = block.split('# ')[-1].split('\n')[0]
+        strip = lambda t: t.replace('[', ' ').replace(']', ' ').split()
+        self.assertEqual(strip(out.getvalue()), strip(printed))
+
     def test_task_ids_match_the_registry(self):
         from surgical_sim.envs import DEV_RUNTIMES, RUNTIMES
         listed = set(re.findall(r'^\| `([A-Za-z]+-v0)` \|', (ROOT / 'docs/tasks.md').read_text(), re.M))
