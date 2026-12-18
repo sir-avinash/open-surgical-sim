@@ -90,7 +90,7 @@ class StretchBreak(unittest.TestCase):
         gp.GrapePeel._weld_update(s, pq, pqd)
         self.assertEqual(s.weld_on.tolist(), [True, False, False, False])
         self.assertEqual(s.stat['breaks'], 1)
-        self.assertAlmostEqual(s.stat['max_stretch'], 1.4)
+        self.assertAlmostEqual(s.stat['max_stretch'], 1.4, places=6)        # float32, as the particle state is
         self.assertTrue(np.allclose(pq[0], [0, 0, 0]))                            # the remaining weld is snapped back to its anchor
         self.assertTrue(np.allclose(pqd[0], 0.)); self.assertTrue(np.allclose(pqd[2], 1.))
 
@@ -106,6 +106,17 @@ class StretchBreak(unittest.TestCase):
         pq = np.array([[0., 0, 0], [1., 0, 0], [2.6, 0, 0], [3.6, 0, 0]])
         gp.GrapePeel._weld_update(s, pq, np.zeros((4, 3)))
         self.assertTrue(s.weld_on[1])
+
+    def test_kernel_ratio_and_decision_match_the_numpy_expression_bit_for_bit(self):
+        rng = np.random.default_rng(1)
+        fp = rng.normal(size=(300, 3)).astype(np.float32)
+        e = rng.integers(0, 300, size=(900, 2)); e = e[e[:, 0] != e[:, 1]]
+        rest = rng.uniform(.3, 1.5, len(e)).astype(np.float32)
+        ratio, over = gp._EdgeStretch(e, rest, 1.25)(fp)
+        want = np.linalg.norm(fp[e[:, 0]] - fp[e[:, 1]], axis=1) / rest
+        np.testing.assert_array_equal(ratio, want)
+        np.testing.assert_array_equal(over, want > 1.25)
+        self.assertTrue(over.any() and not over.all())
 
     def test_threshold_value(self):
         self.assertEqual(gp.GrapePeel.STRETCH_BREAK, 1.25)
