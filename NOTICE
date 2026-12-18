@@ -37,6 +37,15 @@ Taichi
   locally supplied copy of Taichi v1.6.0 taichi/math/svd.h (Apache-2.0); the Taichi
   header is not included.
 
+NVIDIA Isaac for Healthcare i4h-physics-simulation (isaac-for-healthcare/i4h-physics-simulation),
+https://github.com/isaac-for-healthcare/i4h-physics-simulation
+  Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. Apache License 2.0 (licenses/i4h-Apache-2.0.txt).
+  Portions adapted from tag v0.10.0, commit fbbf6cf:
+  - surgical_sim/softbody/stretch_break.py is adapted and changed from
+    numerical_sim/physics/src/i4h_physics/systems/mechanics/stretch_breaking.py (the measure_and_break kernel). The
+    file keeps the upstream SPDX header and its citations of the omnisurg source files that upstream ported it from.
+  The upstream sources, assets and data are not included.
+
 Downloaded asset files are not part of this source distribution and retain their
 respective upstream licence terms. Isaac Sim, Newton, Warp and all other runtime
 dependencies retain their own licences. The Isaac Sim pip distribution is under

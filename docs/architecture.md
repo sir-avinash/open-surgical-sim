@@ -12,7 +12,7 @@ The package `surgical_sim` keeps task definitions, physics, rendering and learni
 | `surgical_sim.tasks` | Engine-independent task semantics: goals, rewards, oracles, attachment lifecycles. No simulator imports. | `contracts.success`, `contracts.sparse_reward`, `contracts.psm_action_target`, `contracts.needle_reach_oracle`, `oracle.oracle_action`, `catalog.catalog` |
 | `surgical_sim.envs` | The task environments (Newton runtimes) and the registry. | `make`, `register_gymnasium`, `RUNTIMES`, `DEV_RUNTIMES`, `RuntimeSpec`, `psm.PsmEnv` (base of the single-arm tasks), `gymnasium_adapter.SurrolEnv` |
 | `surgical_sim.rendering` | Isaac Sim views of Newton scenes: RGB, depth, object masks, video. | `factory.create_view`, `IsaacEcmCamera`, `NewtonUsdScene`, `RgbVideo`, `SourceECMView`, `LegacyRenderAdapter`, `DevManualTissueView` |
-| `surgical_sim.softbody` | Warp MPM tissue and its coupling to rigid bodies. | `SurrolMPM`, `MovingCollisionField`, `NewtonCollider`, `newton_colliders`, `TissueSurface`, `reconstruct_surface`, `DevTissueLoop` |
+| `surgical_sim.softbody` | Warp MPM tissue and its coupling to rigid bodies. | `SurrolMPM`, `MovingCollisionField`, `NewtonCollider`, `newton_colliders`, `TissueSurface`, `reconstruct_surface`, `stretch_break.measure_and_break`, `DevTissueLoop` |
 | `surgical_sim.input` | Key translation for the manual tissue scene. | `tissue_input`, `apply_tissue_input`, `TissueKeyState`, `IsaacTissueKeyboard` |
 | `surgical_sim.learning` | Agents, replay, demonstrations, checkpoints, MPI, sequence models. | `make_agent`, `collect_episode`, `save_episodes`, `load_episodes`, `training.TrainingSession`, `distributed.DistributedTrainingSession`, `sequence.goal_conditioned` |
 | `surgical_sim.studio` | Browser teleoperation app. | `session.StudioSession`, `rig.Rig`, `server.create_app`, `catalog` |
@@ -88,6 +88,26 @@ tissue.step(substeps=25, threshold=.05)
 Box distance is unsigned, contact is sticky and does not push back on the rigid bodies, and collision thresholds should be at or below 0.05. Use
 `scale=1`. A sampled SDF collider is a cubic array with `dimensions=None`. `softbody.surface.reconstruct_surface` extracts a render mesh and
 `softbody.colors.source_deformation_colors` colours it by deformation.
+
+`softbody.stretch_break` is a stand-alone Warp kernel for tearing: one thread per element takes the largest `|x_a - x_b| / rest` over the
+element's edges and clears the element in `active` when that ratio is greater than the threshold. It works on plain arrays, so any soft body can
+use it, and `measure_and_break_numpy` is the reference implementation. Rest lengths at or below `1e-8` are skipped, an edge whose length is NaN
+never breaks its element and is counted in `counters[NAN_ELEMENTS]`, and broken elements stay broken. The kernel is adapted from NVIDIA
+i4h-physics-simulation (see [NOTICE](../NOTICE)).
+
+```python
+import numpy as np
+import warp as wp
+from surgical_sim.softbody.stretch_break import BROKEN, measure_and_break
+
+positions = wp.array(np.array([[0, 0, 0], [1, 0, 0], [3.5, 0, 0]], np.float32), dtype=wp.vec3)
+edges = wp.array(np.array([[0, 1], [1, 2]], np.int32), dtype=wp.vec2i)  # node pairs
+element_edges = wp.array(np.array([[0, -1], [0, 1]], np.int32), dtype=wp.int32)  # edge indices per element, -1 pads
+rest = wp.array(np.array([1, 1], np.float32), dtype=wp.float32)
+active = wp.array(np.array([1, 1], np.int32), dtype=wp.int32)
+stretch, counters = measure_and_break(positions, edges, element_edges, rest, active, threshold=2.0)
+print(stretch.numpy(), active.numpy(), counters.numpy()[BROKEN])  # [1.  2.5] [1 0] 1
+```
 
 ## Backends in brief
 

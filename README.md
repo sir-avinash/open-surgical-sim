@@ -58,7 +58,11 @@ SIM_MODULE=scripts.check_cpu_tests OMP_NUM_THREADS=1 bash scripts/run_surrol.sh
 
 The CPU suite checks the behaviour of the shipped code: backends and constraint solvers, robot kinematics, task contracts and replays,
 rendering adapters, soft-body maths, the learning stack and the studio's server and rig. It needs no network access or SurRoL sources. Tests
-that need a CUDA device are skipped on CPU-only machines. See [VALIDATION.md](VALIDATION.md).
+that need a CUDA device are skipped on CPU-only machines.
+
+The suite reaches the *Resolved* and *Launchable* readiness levels (names, imports and entry points exist; physics scenes build and step) but
+not *Rollout-validated* (completed episodes with inspected results). The levels follow NVIDIA's i4h-workflow-validate skill; see
+[VALIDATION.md](VALIDATION.md).
 
 ## Licence
 
@@ -69,7 +73,7 @@ SurRoL assets are **not** covered by this licence and are not redistributed; see
 ## Acknowledgements
 
 This project stands on the work below. Licences were checked against each upstream repository's licence file (via the GitHub
-API) or package metadata on 2026-12-14; the last column says what is and is not redistributed here.
+API) or package metadata on 2026-12-14 (the NVIDIA, ORBIT-Surgical, SuFIA-BC, dvrk_env and AMBF rows on 2026-12-17); the last column says what is and is not redistributed here.
 
 | Project | Licence | What we use it for | Redistributed here? |
 | --- | --- | --- | --- |
@@ -80,6 +84,9 @@ API) or package metadata on 2026-12-14; the last column says what is and is not 
 | [NVIDIA Isaac Sim](https://github.com/isaac-sim/IsaacSim) | The GitHub source is Apache-2.0, but the `isaacsim` pip distribution we run is **proprietary** NVIDIA software (PyPI: "NVIDIA Proprietary Software"), and building or running it needs further components under [NVIDIA's additional software and materials licence](https://www.nvidia.com/en-us/agreements/enterprise-software/isaac-sim-additional-software-and-materials-license/) | Rendering, USD stage handling and the viewer/cameras (6.0.1). | **No, not redistributed and not permissively licensed.** You install it yourself and accept NVIDIA's EULA. |
 | [OpenAI GPT-2](https://github.com/openai/gpt-2) | Modified MIT (GitHub reports "Other") | Architecture behind the sequence (decision-transformer) backbone. | Not the OpenAI code or weights. |
 | [Hugging Face Transformers](https://github.com/huggingface/transformers) | Apache-2.0 | `surgical_sim/learning/sequence/gpt2.py` derives from its GPT-2 implementation (via SurRoL); the library (pinned 4.40.2) is a dependency of the `learning-sequence` extra. | Adapted file with the Apache-2.0 notice (`licenses/gpt2-Apache-2.0.txt`). |
+| [NVIDIA Isaac for Healthcare i4h-workflows](https://github.com/isaac-for-healthcare/i4h-workflows) and [i4h-physics-simulation](https://github.com/isaac-for-healthcare/i4h-physics-simulation) | Apache-2.0 (both, v0.10.0) | Ideas for the readiness vocabulary in [VALIDATION.md](VALIDATION.md) and the stretch-break pattern in `surgical_sim/softbody/stretch_break.py`, which is adapted from `numerical_sim/physics/.../mechanics/stretch_breaking.py` (commit `fbbf6cf`). | The adapted, changed kernel file only, with the Apache-2.0 text (`licenses/i4h-Apache-2.0.txt`) and a NOTICE entry. Upstream assets and other sources are **not** redistributed. |
+| [ORBIT-Surgical](https://github.com/orbit-surgical/orbit-surgical) (Yu et al., ICRA 2024, [doi:10.1109/ICRA57147.2024.10611637](https://doi.org/10.1109/ICRA57147.2024.10611637)) and [SuFIA-BC](https://github.com/orbit-surgical/sufia-bc) (Moghani et al., ICRA 2025, [doi:10.1109/ICRA55743.2025.11127797](https://doi.org/10.1109/ICRA55743.2025.11127797)) | ORBIT-Surgical: `LICENCE` file with a BSD-3-Clause SPDX header (the GitHub API reports "NOASSERTION"). SuFIA-BC: no licence file found. | The lineage that the i4h-workflows documentation asks users of its laparoscopic workflows to cite. No code or assets from either project are used. | No. |
+| [WPI-AIM dvrk_env](https://github.com/WPI-AIM/dvrk_env) and [AMBF](https://github.com/WPI-AIM/ambf) | No licence file found (the GitHub API reports none for either) | Origin of the PSM and ECM URDFs and meshes that SurRoL ships. We do not claim a licence for them. | No. The models are downloaded from SurRoL by `scripts/fetch_surrol_assets.py`. |
 | [Gradio](https://github.com/gradio-app/gradio) | Apache-2.0 | Web server for the browser teleoperation studio (`studio` extra). | No; installed as a dependency. |
 | [three.js](https://github.com/mrdoob/three.js) | MIT | In-browser 3D viewer of the studio. | Yes: `three.module.min.js` and `OrbitControls.js` under `surgical_sim/studio/static/vendor/` with the MIT notice (`licenses/threejs-MIT.txt`). |
 
